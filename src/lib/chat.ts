@@ -16,61 +16,7 @@ export interface Message {
   isError?: boolean;
 }
 
-export interface ChatHistoryItem {
-  id: string;
-  title: string;
-}
-
-/* ───────────── User ───────────── */
-
-/** Name shown in the greeting. Later you can get this from your auth/session. */
-export const USER_NAME = "Deepanshu";
-
-/* ───────────── Sample (random) data ───────────── */
-
-/** Demo conversation shown when the page opens. Replace / empty this when the backend is ready. */
-export const SAMPLE_MESSAGES: Message[] = [
-  {
-    id: "m1",
-    role: "user",
-    content: "Hey Jarvis, can you explain what an API is in simple words?",
-  },
-  {
-    id: "m2",
-    role: "assistant",
-    content:
-      "Sure! Think of an API like a waiter in a restaurant.\n\n" +
-      "• You (the app) tell the waiter what you want.\n" +
-      "• The waiter takes your order to the kitchen (the server).\n" +
-      "• The kitchen prepares it, and the waiter brings the food (the data) back to you.\n\n" +
-      "So an API is just a messenger that lets two programs talk to each other.",
-  },
-  {
-    id: "m3",
-    role: "user",
-    content: "Nice! Give me a quick example in JavaScript.",
-  },
-  {
-    id: "m4",
-    role: "assistant",
-    content:
-      "Here's a tiny example that asks an API for data:\n\n" +
-      'const res = await fetch("https://api.example.com/users");\n' +
-      "const users = await res.json();\n" +
-      "console.log(users);\n\n" +
-      "`fetch` sends the request, and `res.json()` turns the response into a JavaScript object.",
-  },
-];
-
-/** Sidebar list of previous chats (demo). */
-export const SAMPLE_HISTORY: ChatHistoryItem[] = [
-  { id: "c1", title: "What is an API?" },
-  { id: "c2", title: "Plan my study schedule" },
-  { id: "c3", title: "Fix my React useEffect bug" },
-  { id: "c4", title: "Write a cover letter" },
-  { id: "c5", title: "Explain black holes" },
-  { id: "c6", title: "Healthy breakfast ideas" },
-];
+/* ───────────── Suggestions ───────────── */
 
 /** Prompt suggestions shown on an empty (new) chat. */
 export const SUGGESTIONS: { title: string; prompt: string }[] = [

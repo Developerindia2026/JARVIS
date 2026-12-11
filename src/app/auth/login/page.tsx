@@ -32,7 +32,7 @@ export default function LoginPage() {
     setError('');
     setLoading(true);
     try {
-      const res = await axios.post('/api/auth/login', formData);
+      await axios.post('/api/auth/login', formData);
       router.push('/');
     } catch (err) {
       console.error(err);

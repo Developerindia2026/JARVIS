@@ -23,24 +23,29 @@ export default function SignupPage() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
 
-  // INPUT HANDLE FUNCTION
+  /** Keeps formData in sync with whatever the user types (uses each input's `name`). */
   const handleInput = (event: React.ChangeEvent<HTMLInputElement>) => {
     const { name, value } = event.target;
     setFormData((prev) => ({ ...prev, [name]: value }));
   };
 
-  // HANDLE BACKEND FN
-
+  /** Sends the form to /api/auth/signup. On success the API sets the token cookie → go to the dashboard. */
   const handleSubmit = async (event: React.SubmitEvent<HTMLFormElement>) => {
-    event.preventDefault(); // page reload rokta hai
+    event.preventDefault(); // stop the page from reloading
     setError('');
     setLoading(true);
+
     try {
-      const res = await axios.post('/api/auth/signup', formData);
+      await axios.post('/api/auth/signup', formData);
       router.push('/');
     } catch (err) {
-      console.error(error);
-      setError(error.res?.data?.message || 'somthing went wrong');
+      console.error('[signup] failed:', err);
+
+      // Show the API's own message (e.g. "email is already registered") when there is one
+      const message = axios.isAxiosError<{ message?: string }>(err)
+        ? err.response?.data?.message
+        : undefined;
+      setError(message ?? 'Something went wrong. Please try again.');
     } finally {
       setLoading(false);
     }
