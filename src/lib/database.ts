@@ -1,6 +1,6 @@
-import mongoose from 'mongoose';
+import mongoose from "mongoose";
 
-const MONGODB_URI = process.env.MONGODB_URI || 'mongodb://127.0.0.1:27017/jarvis';
+const MONGODB_URI = process.env.MONGODB_URI!;
 
 /**
  * Cache the connection on `globalThis` so Next.js hot-reload (dev) and repeated
@@ -11,8 +11,13 @@ type MongooseCache = {
   promise: Promise<typeof mongoose> | null;
 };
 
-const globalForMongoose = globalThis as typeof globalThis & { _mongoose?: MongooseCache };
-const cached: MongooseCache = globalForMongoose._mongoose ?? { conn: null, promise: null };
+const globalForMongoose = globalThis as typeof globalThis & {
+  _mongoose?: MongooseCache;
+};
+const cached: MongooseCache = globalForMongoose._mongoose ?? {
+  conn: null,
+  promise: null,
+};
 globalForMongoose._mongoose = cached;
 
 export default async function ConnectDB(): Promise<typeof mongoose> {

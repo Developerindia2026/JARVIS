@@ -1,4 +1,5 @@
 # See https://help.github.com/articles/ignoring-files/ for more about ignoring files.
+#  || 'mongodb://127.0.0.1:27017/jarvis'; 
 
 # dependencies
 /node_modules
