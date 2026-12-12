@@ -1,7 +1,27 @@
-import { createOpenAICompatible } from '@ai-sdk/openai-compatible';
+import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
 
-export const model = createOpenAICompatible({
-  name: 'ollama',
-  baseURL: 'http://127.0.0.1:11434/v1',
-  apiKey: 'ollama',
-})('qwen3.5:4b');
+const apiKey1 = process.env.NARAROUTER_API_KEY;
+const apiKey2 = process.env.DEVELOPERACCOUTKEY;
+const apiKey3 = process.env.THIRD_ACCOUNT;
+
+if (!apiKey1) {
+  throw new Error("NARAROUTER_API_KEY is missing");
+}
+
+export const firstModel = createOpenAICompatible({
+  name: "nararouter-primary",
+  baseURL: "https://router.bynara.id/v1",
+  apiKey: apiKey1,
+})("glm-5.3-flash-free");
+
+export const secondModel = createOpenAICompatible({
+  name: "nararouter-secondary",
+  baseURL: "https://router.bynara.id/v1",
+  apiKey: apiKey2 || "",
+})("glm-5.3-flash-free");
+
+export const thirdModel = createOpenAICompatible({
+  name: "nararouter-tertiary",
+  baseURL: "https://router.bynara.id/v1",
+  apiKey: apiKey3 || "",
+})("glm-5.3-flash-free");
