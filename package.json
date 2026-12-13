@@ -33,6 +33,7 @@
     "next": "16.5.0",
     "node-cache": "^5.1.2",
     "officeparser": "^8.9.0",
+    "onnxruntime-node": "^1.31.1",
     "pdf-parse": "^1.1.1",
     "react": "19.3.1",
     "react-dom": "19.3.1",
