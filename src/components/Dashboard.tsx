@@ -18,6 +18,7 @@ import { display } from "@/lib/fonts";
 import axios from "axios";
 import { useRouter } from "next/navigation";
 import JarvisVoice from "./wakeJarvis";
+import FileUpload from "./fileUpload";
 // ============================================================
 // 2. STATIC DATA
 // ============================================================
@@ -269,6 +270,26 @@ const GREEN_GRADIENT =
 const AVATAR_GRADIENT =
   "bg-[radial-gradient(circle_at_30%_30%,#34d399,#0b6a4f_55%,#05392b)]";
 
+// Animated Jarvis core: pure CSS, spins faster while busy.
+function JarvisCore({
+  className = "",
+  busy = false,
+}: {
+  className?: string;
+  busy?: boolean;
+}) {
+  return (
+    <span
+      aria-hidden="true"
+      className={`jv-core ${busy ? "jv-busy" : ""} ${className}`}
+    >
+      <i />
+      <i />
+      <i />
+    </span>
+  );
+}
+
 // ============================================================
 // 5. DASHBOARD COMPONENT
 // ============================================================
@@ -296,6 +317,9 @@ export default function Dashboard() {
   // STATUS: True while Jarvis is preparing a response.
   const [isTyping, setIsTyping] = useState(false);
 
+  //file upload
+  const [selectedFile, setSelectedFile] = useState<File | null>(null);
+
   // ----------------------------------------------------------
   // 5.2 REFS
   // ----------------------------------------------------------
@@ -306,6 +330,9 @@ export default function Dashboard() {
   // Prevent duplicate requests and keep the voice callback stable.
   const isTypingRef = useRef(false);
 
+  // Lets "New chat" discard a reply that is still on its way.
+  const chatIdRef = useRef(0);
+
   // ----------------------------------------------------------
   // 5.3 DERIVED VALUES
   // ----------------------------------------------------------
@@ -314,13 +341,15 @@ export default function Dashboard() {
   const isEmpty = messages.length === 0;
 
   // Enable send button only when input has text and Jarvis is idle.
-  const canSend = input.trim().length > 0 && !isTyping;
+  const canSend =
+    (input.trim().length > 0 || selectedFile !== null) && !isTyping;
 
   // ----------------------------------------------------------
   // 5.4 AUTO SCROLL
   // ----------------------------------------------------------
 
   useEffect(() => {
+    if (messages.length === 0) return;
     bottomRef.current?.scrollIntoView({
       behavior: "smooth",
       block: "end",
@@ -336,65 +365,83 @@ export default function Dashboard() {
   // ----------------------------------------------------------
 
   const sendMessage = useCallback(
-    async (text: string): Promise<string | null> => {
+    async (text: string, attachment?: File | null): Promise<string | null> => {
       const messageText = text.trim();
 
-      // The ref prevents overlapping typed and voice requests without
-      // changing the callback identity on every render.
-      if (!messageText || isTypingRef.current) return null;
+      if ((!messageText && !attachment) || isTypingRef.current) {
+        return null;
+      }
 
       isTypingRef.current = true;
+      const chatId = chatIdRef.current;
 
-      const userMessage: Message = {
-        id: crypto.randomUUID(),
-        role: "user",
-        text: messageText,
-      };
+      setMessages((previous) => [
+        ...previous,
+        {
+          id: crypto.randomUUID(),
+          role: "user",
+          text: attachment
+            ? `${messageText || "Please analyse this document"}\n\n📎 ${attachment.name}`
+            : messageText,
+        },
+      ]);
 
-      setMessages((previousMessages) => [...previousMessages, userMessage]);
       setInput("");
       setIsTyping(true);
 
       try {
+        let documentId: string | undefined;
+
+        // Upload document first
+        if (attachment) {
+          const formData = new FormData();
+          formData.append("file", attachment);
+
+          const uploadResponse = await axios.post("/api/rag/upload", formData);
+
+          documentId = uploadResponse.data.documentId;
+        }
+
+        // Send question to existing JARVIS API
         const response = await axios.post("/api/integrationLLM", {
-          message: messageText,
+          message: messageText || "Analyse the uploaded document.",
+          documentId,
         });
 
-        const assistantMessage: Message = {
+        const assistantMessage = {
           id: crypto.randomUUID(),
-          role: "assistant",
+          role: "assistant" as const,
           text: getAssistantText(response.data),
         };
 
-        setMessages((previousMessages) => [
-          ...previousMessages,
-          assistantMessage,
-        ]);
+        if (chatId !== chatIdRef.current) return null;
+        setMessages((previous) => [...previous, assistantMessage]);
+        setSelectedFile(null);
 
-        // Return the actual LLM response so JarvisVoice can speak it.
         return assistantMessage.text;
       } catch (error) {
-        console.error("Jarvis API error:", error);
+        console.error("JARVIS API error:", error);
+        if (chatId !== chatIdRef.current) return null;
 
         const errorMessage = axios.isAxiosError(error)
-          ? error.response?.data?.error?.message ||
-            error.response?.data?.message ||
-            error.message
-          : "Something went wrong. Please try again.";
+          ? error.response?.data?.message || error.message
+          : "Something went wrong.";
 
-        setMessages((previousMessages) => [
-          ...previousMessages,
+        setMessages((previous) => [
+          ...previous,
           {
             id: crypto.randomUUID(),
             role: "assistant",
-            text: `Sorry, I couldn't complete that request.\n\n**Error:** ${errorMessage}`,
+            text: `Sorry, I couldn't process your request.\n\nError: ${errorMessage}`,
           },
         ]);
 
         return null;
       } finally {
-        isTypingRef.current = false;
-        setIsTyping(false);
+        if (chatId === chatIdRef.current) {
+          isTypingRef.current = false;
+          setIsTyping(false);
+        }
       }
     },
     [],
@@ -406,7 +453,7 @@ export default function Dashboard() {
 
   const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    void sendMessage(input);
+    void sendMessage(input, selectedFile);
   };
 
   // ----------------------------------------------------------
@@ -428,6 +475,9 @@ export default function Dashboard() {
 
   function startNewChat() {
     // Reset all chat-related states.
+    chatIdRef.current += 1;
+    isTypingRef.current = false;
+    setSelectedFile(null);
     setMessages([]);
     setInput("");
     setIsTyping(false);
@@ -456,14 +506,15 @@ export default function Dashboard() {
       ====================================================== */}
 
       <div className="pointer-events-none absolute inset-0 hidden lg:block">
-        <div className="absolute -top-[40vmax] left-1/2 h-[80vmax] w-[80vmax] -translate-x-1/2 animate-drift rounded-full bg-[radial-gradient(circle,rgba(16,185,129,0.3),transparent_55%)]" />
+        <div className="jv-aurora -left-[20vmax] -top-[30vmax]" />
+        <div className="jv-aurora jv-aurora-2 -bottom-[30vmax] -right-[20vmax]" />
       </div>
 
       {/* =====================================================
           7.2 MAIN CONTAINER
       ====================================================== */}
 
-      <main className="relative flex min-w-0 flex-1 animate-fade-in flex-col overflow-hidden bg-white lg:rounded-[28px] lg:shadow-2xl lg:shadow-black/50">
+      <main className="relative flex min-w-0 flex-1 jv-fade flex-col overflow-hidden bg-white lg:rounded-[28px] lg:shadow-2xl lg:shadow-black/50">
         {/* Soft green background glow */}
         <div className="pointer-events-none absolute inset-x-0 top-0 h-72 bg-[radial-gradient(ellipse_at_top,rgba(16,185,129,0.08),transparent_70%)]" />
 
@@ -522,23 +573,47 @@ export default function Dashboard() {
               onClick={() => {
                 setIsDark((current) => {
                   const nextTheme = !current;
-                  window.localStorage.setItem("jarvis-theme", nextTheme ? "dark" : "light");
+                  window.localStorage.setItem(
+                    "jarvis-theme",
+                    nextTheme ? "dark" : "light",
+                  );
                   return nextTheme;
                 });
               }}
-              aria-label={isDark ? "Switch to light theme" : "Switch to dark theme"}
+              aria-label={
+                isDark ? "Switch to light theme" : "Switch to dark theme"
+              }
               aria-pressed={isDark}
               title={isDark ? "Switch to light theme" : "Switch to dark theme"}
               className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-emerald-600/20 bg-emerald-50 text-emerald-800 shadow-sm transition duration-200 hover:-translate-y-0.5 hover:bg-emerald-100 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 focus-visible:ring-offset-2"
             >
               {isDark ? (
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" className="h-[18px] w-[18px]">
+                <svg
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.9"
+                  className="h-[18px] w-[18px]"
+                >
                   <circle cx="12" cy="12" r="4" />
-                  <path d="M12 2v2m0 16v2M4.93 4.93l1.42 1.42m11.3 11.3 1.42 1.42M2 12h2m16 0h2M4.93 19.07l1.42-1.42m11.3-11.3 1.42-1.42" strokeLinecap="round" />
+                  <path
+                    d="M12 2v2m0 16v2M4.93 4.93l1.42 1.42m11.3 11.3 1.42 1.42M2 12h2m16 0h2M4.93 19.07l1.42-1.42m11.3-11.3 1.42-1.42"
+                    strokeLinecap="round"
+                  />
                 </svg>
               ) : (
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" className="h-[18px] w-[18px]">
-                  <path d="M20.5 14.2A8.5 8.5 0 0 1 9.8 3.5 8.6 8.6 0 1 0 20.5 14.2Z" strokeLinecap="round" strokeLinejoin="round" />
+                <svg
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.9"
+                  className="h-[18px] w-[18px]"
+                >
+                  <path
+                    d="M20.5 14.2A8.5 8.5 0 0 1 9.8 3.5 8.6 8.6 0 1 0 20.5 14.2Z"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  />
                 </svg>
               )}
             </button>
@@ -628,30 +703,28 @@ export default function Dashboard() {
           </div>
         </header>
 
+        <div className="relative z-10 h-0.5 shrink-0 overflow-hidden">
+          {isTyping && <div className="jv-scan" />}
+        </div>
+
         {/* =================================================
             7.4 CHAT AREA
         ================================================== */}
 
         <div className="relative z-10 min-h-0 flex-1 overflow-y-auto overscroll-contain">
-          <div className="mx-auto flex min-h-full w-full max-w-3xl flex-col px-3 py-5 sm:px-6 sm:py-10">
+          <div className="mx-auto flex min-h-full w-full max-w-3xl flex-col px-3 py-5 sm:px-6 sm:py-8 xl:max-w-4xl 2xl:max-w-5xl">
             {/* Empty Chat: Greeting + Suggestions */}
 
             {isEmpty ? (
               <div className="flex flex-1 flex-col items-center justify-center gap-7 py-6 sm:gap-10">
                 {/* Greeting */}
 
-                <div className="animate-fade-up text-center">
-                  {/* Animated Orb */}
-
-                  <div className="relative mx-auto mb-6 flex h-16 w-16 items-center justify-center">
-                    <span className="absolute inset-0 animate-pulse-ring rounded-full bg-emerald-500/30" />
-
-                    <span className="relative h-12 w-12 animate-float rounded-full bg-[radial-gradient(circle_at_30%_30%,#34d399,#0b6a4f_55%,#05392b)] shadow-[0_10px_40px_-5px_rgba(11,106,79,0.55)]" />
-                  </div>
+                <div className="jv-in text-center">
+                  <JarvisCore className="jv-hero mx-auto mb-6" />
 
                   <h1 className="font-[family-name:var(--font-display)] break-words text-2xl font-bold tracking-tight text-slate-900 sm:text-4xl lg:text-5xl">
                     {GREETING},{" "}
-                    <span className="animate-shimmer bg-[linear-gradient(90deg,#0b6a4f,#22a77d,#0d9488,#0b6a4f)] bg-[length:200%_auto] bg-clip-text text-transparent">
+                    <span className="jv-shimmer bg-[linear-gradient(90deg,#0b6a4f,#22a77d,#0d9488,#0b6a4f)] bg-[length:200%_auto] bg-clip-text text-transparent">
                       {USER_NAME}
                     </span>
                   </h1>
@@ -663,18 +736,18 @@ export default function Dashboard() {
 
                 {/* Suggestion Cards */}
 
-                <div className="grid w-full grid-cols-1 gap-3 sm:grid-cols-2">
+                <div className="grid w-full grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
                   {SUGGESTIONS.map((suggestion, index) => (
                     <button
                       key={suggestion.title}
                       type="button"
                       onClick={() => sendMessage(suggestion.prompt)}
                       style={{ animationDelay: `${200 + index * 80}ms` }}
-                      className="group flex animate-fade-up items-start gap-3 rounded-2xl bg-slate-50 p-4 text-left ring-1 ring-slate-200/70 transition duration-300 hover:-translate-y-0.5 hover:bg-white hover:shadow-lg hover:shadow-emerald-900/5 hover:ring-emerald-600/30"
+                      className="jv-in jv-card group flex items-start gap-3 xl:flex-col rounded-2xl bg-slate-50 p-4 text-left ring-1 ring-slate-200/70 transition duration-300 hover:-translate-y-0.5 hover:bg-white hover:shadow-lg hover:shadow-emerald-900/5 hover:ring-emerald-600/30"
                     >
                       {/* Suggestion Icon */}
 
-                      <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#073d2e] text-white transition-transform duration-300 group-hover:scale-105">
+                      <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#073d2e] text-white transition-transform duration-300 group-hover:rotate-45 group-hover:scale-110">
                         <svg
                           viewBox="0 0 24 24"
                           fill="none"
@@ -717,7 +790,7 @@ export default function Dashboard() {
 
                     <div
                       key={message.id}
-                      className="flex animate-fade-up justify-end"
+                      className="jv-in jv-from-right flex justify-end"
                     >
                       <p className="max-w-[88%] min-w-0 rounded-2xl rounded-br-md bg-[#073d2e] px-4 py-2.5 text-sm leading-relaxed [overflow-wrap:anywhere] whitespace-pre-wrap text-white shadow-md shadow-emerald-950/15 sm:max-w-[78%] sm:text-base">
                         {message.text}
@@ -728,13 +801,9 @@ export default function Dashboard() {
 
                     <div
                       key={message.id}
-                      className="flex animate-fade-up items-start gap-2.5 sm:gap-3"
+                      className="jv-in jv-from-left flex items-start gap-2.5 sm:gap-3"
                     >
-                      <span
-                        className={`mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-full ${AVATAR_GRADIENT} shadow-md shadow-emerald-900/20 sm:h-9 sm:w-9`}
-                      >
-                        <span className="h-2.5 w-2.5 rounded-full bg-white shadow-[0_0_8px_2px_rgba(255,255,255,0.7)]" />
-                      </span>
+                      <JarvisCore className="mt-0.5 h-8 w-8 sm:h-9 sm:w-9" />
 
                       <div className="min-w-0 max-w-[calc(100%-2.75rem)] rounded-2xl rounded-tl-md bg-slate-50 px-4 py-3 ring-1 ring-slate-200/80 shadow-sm sm:max-w-[82%] sm:px-5 sm:py-4">
                         <FormattedMessage text={message.text} />
@@ -746,21 +815,19 @@ export default function Dashboard() {
                 {/* Jarvis Typing Animation */}
 
                 {isTyping && (
-                  <div className="flex animate-fade-up items-start gap-2.5 sm:gap-3">
-                    <span
-                      className={`mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-full ${AVATAR_GRADIENT} shadow-md shadow-emerald-900/20 sm:h-9 sm:w-9`}
-                    >
-                      <span className="h-2.5 w-2.5 rounded-full bg-white shadow-[0_0_8px_2px_rgba(255,255,255,0.7)]" />
-                    </span>
-
-                    <div className="flex items-center gap-1.5 rounded-2xl rounded-tl-md bg-slate-100 px-4 py-3.5">
-                      {[0, 150, 300].map((delay) => (
+                  <div role="status" className="jv-in flex items-center gap-3">
+                    <JarvisCore busy className="h-9 w-9" />
+                    <div className="flex h-10 items-center gap-1 rounded-2xl bg-slate-100 px-4">
+                      {[0, 1, 2, 3, 4].map((bar) => (
                         <span
-                          key={delay}
-                          style={{ animationDelay: `${delay}ms` }}
-                          className="h-2 w-2 animate-bounce rounded-full bg-emerald-600/60"
+                          key={bar}
+                          style={{ animationDelay: `${bar * 110}ms` }}
+                          className="jv-bar"
                         />
                       ))}
+                      <span className="ml-2 text-xs text-slate-500">
+                        Thinking
+                      </span>
                     </div>
                   </div>
                 )}
@@ -778,29 +845,36 @@ export default function Dashboard() {
         ================================================== */}
 
         <div className="relative z-10 shrink-0 px-3 pt-2 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-6 sm:pb-5">
-          <form onSubmit={handleSubmit}>
-            {/* Input Container */}
+          <form
+            onSubmit={handleSubmit}
+            className="mx-auto w-full max-w-3xl xl:max-w-4xl 2xl:max-w-5xl"
+          >
+            <div className="relative flex w-full min-w-0 items-end gap-1.5 rounded-2xl border border-transparent bg-slate-100 p-2 pl-2 transition duration-300 hover:bg-slate-200/60 focus-within:border-emerald-600 focus-within:bg-white focus-within:shadow-[0_0_0_4px_rgba(5,150,105,0.12)] sm:gap-2 sm:pl-4">
+              {/* FILE UPLOAD */}
+              <div className="relative shrink-0">
+                <FileUpload
+                  file={selectedFile}
+                  onFileChange={setSelectedFile}
+                />
+              </div>
 
-            <div className="flex items-end gap-2 rounded-2xl border border-transparent bg-slate-100 p-2 pl-4 transition duration-300 focus-within:border-emerald-600 focus-within:bg-white focus-within:shadow-[0_0_0_4px_rgba(5,150,105,0.12)] hover:bg-slate-200/60">
               {/* USER INPUT */}
-
               <textarea
                 value={input}
                 onChange={(event) => setInput(event.target.value)}
                 onKeyDown={handleKeyDown}
                 rows={1}
-                placeholder="Ask Jarvis anything…"
+                placeholder="Ask Jarvis anything..."
                 aria-label="Message Jarvis"
                 className="field-sizing-content max-h-40 min-h-6 min-w-0 flex-1 resize-none bg-transparent py-2 text-sm text-slate-900 outline-none placeholder:text-slate-400 sm:text-base"
               />
 
               {/* SEND BUTTON */}
-
               <button
                 type="submit"
                 disabled={!canSend}
                 aria-label="Send message"
-                className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#073d2e] text-white shadow-lg shadow-emerald-900/25 transition duration-200 hover:-translate-y-0.5 hover:bg-[#0a5240] disabled:cursor-not-allowed disabled:bg-slate-300 disabled:shadow-none disabled:hover:translate-y-0"
+                className="jv-send flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#073d2e] text-white shadow-lg shadow-emerald-900/25 transition duration-200 hover:-translate-y-0.5 hover:bg-[#0a5240] disabled:cursor-not-allowed disabled:bg-slate-300 disabled:shadow-none disabled:hover:translate-y-0"
               >
                 <svg
                   viewBox="0 0 24 24"
@@ -816,11 +890,14 @@ export default function Dashboard() {
                   />
                 </svg>
               </button>
-              <JarvisVoice onSendMessage={sendMessage} />
+
+              {/* VOICE BUTTON */}
+              <div className="shrink-0">
+                <JarvisVoice onSendMessage={sendMessage} />
+              </div>
             </div>
 
-            {/* Disclaimer */}
-
+            {/* DISCLAIMER */}
             <p className="mt-2 text-center text-[11px] text-slate-400">
               Jarvis can make mistakes. Check important info.
             </p>
@@ -830,6 +907,234 @@ export default function Dashboard() {
 
       {/* Dark theme overrides: preserves the existing layout and component styling. */}
       <style jsx global>{`
+        .jv-fade {
+          animation: jv-fade 0.5s ease backwards;
+        }
+        .jv-in {
+          animation: jv-in 0.55s cubic-bezier(0.2, 0.8, 0.2, 1) backwards;
+        }
+        .jv-from-right {
+          --jv-x: 28px;
+        }
+        .jv-from-left {
+          --jv-x: -28px;
+        }
+        @keyframes jv-fade {
+          from {
+            opacity: 0;
+          }
+        }
+        @keyframes jv-in {
+          from {
+            opacity: 0;
+            transform: translate(var(--jv-x, 0), 14px) scale(0.97);
+          }
+        }
+
+        .jv-core {
+          position: relative;
+          display: block;
+          flex-shrink: 0;
+        }
+        .jv-core i {
+          position: absolute;
+          border-radius: 9999px;
+        }
+        .jv-core i:nth-child(1) {
+          inset: 0;
+          background: conic-gradient(
+            transparent 10%,
+            #34d399,
+            transparent 55%,
+            #0d9488,
+            transparent 95%
+          );
+          -webkit-mask: radial-gradient(
+            farthest-side,
+            transparent 78%,
+            #000 80%
+          );
+          mask: radial-gradient(farthest-side, transparent 78%, #000 80%);
+          animation: jv-spin 3s linear infinite;
+        }
+        .jv-core i:nth-child(2) {
+          inset: 14%;
+          border: 1px dashed #10b981;
+          animation: jv-spin 9s linear infinite reverse;
+        }
+        .jv-core i:nth-child(3) {
+          inset: 28%;
+          background: radial-gradient(
+            circle at 30% 30%,
+            #a7f3d0,
+            #10b981 40%,
+            #05392b
+          );
+          box-shadow: 0 0 18px #10b98199;
+          animation: jv-breathe 2.8s ease-in-out infinite;
+        }
+        .jv-hero {
+          width: 7rem;
+          height: 7rem;
+        }
+        @media (min-width: 1280px) {
+          .jv-hero {
+            width: 8.5rem;
+            height: 8.5rem;
+          }
+        }
+        @media (max-height: 700px) {
+          .jv-hero {
+            width: 4.5rem;
+            height: 4.5rem;
+            margin-bottom: 0.75rem;
+          }
+        }
+        .jv-busy i:nth-child(1) {
+          animation-duration: 0.8s;
+        }
+        .jv-busy i:nth-child(3) {
+          animation-duration: 0.9s;
+        }
+        @keyframes jv-spin {
+          to {
+            transform: rotate(360deg);
+          }
+        }
+        @keyframes jv-breathe {
+          50% {
+            transform: scale(1.18);
+          }
+        }
+
+        .jv-shimmer {
+          animation: jv-shimmer 5s linear infinite;
+        }
+        @keyframes jv-shimmer {
+          to {
+            background-position: -200% 0;
+          }
+        }
+
+        .jv-card {
+          position: relative;
+          overflow: hidden;
+        }
+        .jv-card::after {
+          content: "";
+          position: absolute;
+          inset: 0;
+          background: linear-gradient(
+            110deg,
+            transparent 35%,
+            rgba(52, 211, 153, 0.18),
+            transparent 65%
+          );
+          transform: translateX(-100%);
+          transition: transform 0.6s ease;
+          pointer-events: none;
+        }
+        .jv-card:hover::after,
+        .jv-card:focus-visible::after {
+          transform: translateX(100%);
+        }
+        .jv-card:active,
+        .jv-send:active:not(:disabled) {
+          transform: scale(0.96);
+        }
+        .jv-send:hover:not(:disabled) svg {
+          animation: jv-launch 0.45s ease;
+        }
+        @keyframes jv-launch {
+          45% {
+            transform: translate(8px, -8px);
+            opacity: 0;
+          }
+          46% {
+            transform: translate(-8px, 8px);
+            opacity: 0;
+          }
+        }
+
+        .jv-scan {
+          width: 35%;
+          height: 100%;
+          background: linear-gradient(90deg, transparent, #10b981, transparent);
+          animation: jv-scan 1.3s ease-in-out infinite;
+        }
+        @keyframes jv-scan {
+          from {
+            transform: translateX(-100%);
+          }
+          to {
+            transform: translateX(390%);
+          }
+        }
+        .jv-bar {
+          width: 3px;
+          height: 18px;
+          border-radius: 3px;
+          background: #10b981;
+          animation: jv-bar 0.9s ease-in-out infinite;
+        }
+        @keyframes jv-bar {
+          0%,
+          100% {
+            transform: scaleY(0.3);
+          }
+          50% {
+            transform: scaleY(1);
+          }
+        }
+
+        .jv-aurora {
+          position: absolute;
+          width: 70vmax;
+          height: 70vmax;
+          border-radius: 9999px;
+          background: radial-gradient(
+            circle,
+            rgba(16, 185, 129, 0.3),
+            transparent 60%
+          );
+          animation: jv-drift 16s ease-in-out infinite alternate;
+        }
+        .jv-aurora-2 {
+          animation-delay: -8s;
+          animation-direction: alternate-reverse;
+        }
+        @keyframes jv-drift {
+          to {
+            transform: translate(8vmax, 6vmax) scale(1.15);
+          }
+        }
+
+        .jarvis-dark .jv-shimmer {
+          background-image: linear-gradient(
+            90deg,
+            #34d399,
+            #a7f3d0,
+            #2dd4bf,
+            #34d399
+          );
+        }
+
+        @media (prefers-reduced-motion: reduce) {
+          .jv-fade,
+          .jv-in,
+          .jv-shimmer,
+          .jv-core i,
+          .jv-scan,
+          .jv-bar,
+          .jv-aurora,
+          .jv-send svg {
+            animation: none !important;
+          }
+          .jv-card::after {
+            display: none;
+          }
+        }
+
         .jarvis-dark {
           color-scheme: dark;
         }

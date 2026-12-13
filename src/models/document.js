@@ -12,12 +12,12 @@ const documentSchema = new mongoose.Schema(
     },
     status: {
       type: String,
-      enum: ["success", "pending", "decline"],
+      enum: ["success", "pending", "failed"],
       default: "pending",
     },
     totalchunk: {
       type: Number,
-      required: true,
+      default: 0,
     },
     userId: {
       type: mongoose.Schema.Types.ObjectId,
@@ -30,7 +30,7 @@ const documentSchema = new mongoose.Schema(
   },
 );
 
-const document =
-  mongoose.models("document") || mongoose.model("document", documentSchema);
+const Document =
+  mongoose.models.document || mongoose.model("document", documentSchema);
 
-export default document;
+export default Document;

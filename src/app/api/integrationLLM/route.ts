@@ -1,6 +1,11 @@
 import { models } from "@/lib/agentModel";
 import { generateText, tool, isStepCount } from "ai";
 import { NextResponse } from "next/server";
+import { cookies } from "next/headers";
+import jwt, { JwtPayload } from "jsonwebtoken";
+import ConnectDB from "@/lib/database";
+import chunkData from "@/models/chunkData";
+import { SingleEmbeddingQuery } from "@/lib/vector/embedding";
 import z from "zod";
 import { cache } from "@/lib/cache";
 import { tavily } from "@tavily/core";
@@ -11,8 +16,8 @@ const tvly = tavily({ apiKey: process.env.WEBSEARCH });
 // Allow up to 60s on serverless hosts, enough for all three models
 export const maxDuration = 60;
 
-const MODEL_TIMEOUT_MS = 18_000; // whole attempt: both steps and tools
-const STEP_TIMEOUT_MS = 12_000; // a single step
+const MODEL_TIMEOUT_MS = 24_000; // one model attempt
+const STEP_TIMEOUT_MS = 20_000; // one model step
 const FETCH_TIMEOUT_MS = 4_000;
 const COOLDOWN_MS = 60_000;
 
@@ -458,7 +463,54 @@ const tools = {
   }),
 };
 
-async function generateWithFallback(message: string) {
+/**
+ * Retrieves relevant chunks belonging only to the currently authenticated user.
+ * If retrieval fails or no matching chunks exist, the caller can continue with
+ * normal chat without document context.
+ */
+async function retrieveRAGContext(message: string, userId: string) {
+  await ConnectDB();
+
+  const queryVector = await SingleEmbeddingQuery(message);
+
+  const results = await chunkData.aggregate([
+    {
+      $vectorSearch: {
+        index: "vector_index",
+        path: "embedding",
+        queryVector,
+        numCandidates: 50,
+        limit: 5,
+        filter: {
+          "metadata.userId": userId,
+        },
+      },
+    },
+    {
+      $project: {
+        _id: 0,
+        text: 1,
+        filename: "$metadata.filename",
+        score: { $meta: "vectorSearchScore" },
+      },
+    },
+  ]);
+
+  console.log("RAG RESULTS COUNT:", results.length);
+
+  return results
+    .filter(
+      (item: { text?: string }) =>
+        typeof item.text === "string" && item.text.trim(),
+    )
+    .map(
+      (item: { text: string; filename?: string }) =>
+        `Source: ${item.filename || "Uploaded document"}\n${item.text}`,
+    )
+    .join("\n\n---\n\n");
+}
+
+async function generateWithFallback(message: string, ragContext = "") {
   // The time goes into the prompt, so no tool call is needed for it
   const now = new Date().toLocaleString("en-IN", {
     timeZone: "Asia/Kolkata",
@@ -469,7 +521,10 @@ async function generateWithFallback(message: string) {
   const now_ms = Date.now();
   const all = models.map((_, i) => i);
   const healthy = all.filter((i) => (failedUntil.get(i) ?? 0) <= now_ms);
-  const order = healthy.length ? healthy : all;
+  const available = healthy.length ? healthy : all;
+  // RAG answers do not need external tools. Limit RAG fallback to two models
+  // so three slow provider attempts cannot exceed the route's 60-second budget.
+  const order = ragContext ? available.slice(0, 2) : available;
   let lastError: unknown;
 
   for (const i of order) {
@@ -478,21 +533,31 @@ async function generateWithFallback(message: string) {
       const result = await generateText({
         model: models[i],
         instructions: `${INSTRUCTIONS}\n\nCurrent date and time (IST): ${now}`,
-        prompt: message,
-        tools,
-        stopWhen: isStepCount(2),
-        // The second step must produce an answer, not another tool call
-        prepareStep: ({ stepNumber }) =>
-          stepNumber === 1 ? { toolChoice: "none" as const } : {},
+        prompt: ragContext
+          ? `User question:\n${message}\n\nRelevant content retrieved from the user's uploaded documents:\n${ragContext}\n\nAnswer using this document content when it is relevant. If the answer is not supported by the retrieved content, say that the uploaded documents do not contain enough information. You may still use your general knowledge for unrelated parts of the question.`
+          : message,
+        // Skip weather/web tools for document questions; the retrieved PDF
+        // context is already supplied directly in the prompt.
+        ...(ragContext
+          ? {}
+          : {
+              tools,
+              stopWhen: isStepCount(2),
+              // The second step must produce an answer, not another tool call.
+              prepareStep: ({ stepNumber }: { stepNumber: number }) =>
+                stepNumber === 1 ? { toolChoice: "none" as const } : {},
+            }),
         temperature: 0.5,
-        maxOutputTokens: 1024,
+        maxOutputTokens: ragContext ? 300 : 1024,
         timeout: { totalMs: MODEL_TIMEOUT_MS, stepMs: STEP_TIMEOUT_MS },
         maxRetries: 0,
       });
 
       // An empty reply counts as a failure, so the next model gets a turn
       if (!result.text.trim()) {
-        throw new Error(`Empty response (finishReason: ${result.finishReason})`);
+        throw new Error(
+          `Empty response (finishReason: ${result.finishReason})`,
+        );
       }
 
       console.log(`JARVIS model ${i + 1} took ${Date.now() - start}ms`);
@@ -523,7 +588,46 @@ export async function POST(request: Request) {
       );
     }
 
-    const { text, steps } = await generateWithFallback(message);
+    // RAG is optional: if the user is signed in, retrieve only their own files.
+    // If there is no valid session or retrieval fails, ordinary JARVIS chat
+    // continues to work without document context.
+    let ragContext = "";
+
+    try {
+      const cookieStore = await cookies();
+      const token = cookieStore.get("token")?.value;
+      const jwtSecret = process.env.JWTKEY;
+
+      if (token && jwtSecret) {
+        const decoded = jwt.verify(token, jwtSecret) as JwtPayload & {
+          id?: string;
+        };
+
+        if (typeof decoded.id === "string" && decoded.id.trim()) {
+          try {
+            ragContext = await retrieveRAGContext(message, decoded.id);
+            if (ragContext) {
+              console.log("JARVIS RAG: relevant document context retrieved");
+            } else {
+              console.log("JARVIS RAG: no matching document chunks found");
+            }
+          } catch (ragError) {
+            console.error(
+              "JARVIS RAG retrieval failed; continuing normal chat:",
+              ragError,
+            );
+          }
+        }
+      }
+    } catch (authError) {
+      // Do not break existing chat if the optional RAG session is unavailable.
+      console.error(
+        "JARVIS RAG session unavailable; continuing normal chat:",
+        authError,
+      );
+    }
+
+    const { text, steps } = await generateWithFallback(message, ragContext);
 
     return NextResponse.json({
       message: "successfully done",
@@ -536,9 +640,15 @@ export async function POST(request: Request) {
     const providerError = error as { statusCode?: number; status?: number };
     const status = providerError.statusCode ?? providerError.status;
 
-    if (error instanceof Error && ["TimeoutError", "AbortError"].includes(error.name)) {
+    if (
+      error instanceof Error &&
+      ["TimeoutError", "AbortError"].includes(error.name)
+    ) {
       return NextResponse.json(
-        { message: "AI provider took too long to respond", code: "PROVIDER_TIMEOUT" },
+        {
+          message: "AI provider took too long to respond",
+          code: "PROVIDER_TIMEOUT",
+        },
         { status: 504 },
       );
     }
