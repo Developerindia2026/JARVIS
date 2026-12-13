@@ -4,7 +4,6 @@ import Link from 'next/link';
 import AuthShell from '@/components/auth/AuthShell';
 import React, { useState } from 'react';
 import axios from 'axios';
-import { useRouter } from 'next/navigation';
 
 const inputClass =
   'w-full rounded-xl border border-transparent bg-slate-100 px-4 py-3 text-sm text-slate-900 outline-none transition duration-300 placeholder:text-slate-400 hover:bg-slate-200/70 focus:border-emerald-600 focus:bg-white focus:shadow-[0_0_0_4px_rgba(5,150,105,0.12)]';
@@ -13,8 +12,6 @@ const labelClass = 'mb-1.5 block text-sm font-semibold text-slate-800';
 
 /** Login page ( /auth/login ) */
 export default function LoginPage() {
-  const router = useRouter();
-
   const [formData, setFormData] = useState({
     email: '',
     password: '',
@@ -32,8 +29,13 @@ export default function LoginPage() {
     setError('');
     setLoading(true);
     try {
-      await axios.post('/api/auth/login', formData);
-      router.push('/');
+      const response = await axios.post('/api/auth/login', formData);
+
+      // Force a full navigation so the newly-set auth cookie is read
+      // by the server/middleware on the destination page.
+      if (response.status >= 200 && response.status < 300) {
+        window.location.replace('/');
+      }
     } catch (err) {
       console.error(err);
       setError('Login failed. Please check your details and try again.');

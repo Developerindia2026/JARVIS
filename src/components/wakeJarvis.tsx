@@ -38,6 +38,11 @@ export default function JarvisVoice({ onSendMessage }: VoiceProps) {
   const speakingRef = useRef(false);
   const currentUtteranceRef = useRef<SpeechSynthesisUtterance | null>(null);
   const restartTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const transcriptTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const transcriptBufferRef = useRef("");
+  const sessionIdRef = useRef(0);
+  const recognitionStartingRef = useRef(false);
+  const recognitionRunningRef = useRef(false);
 
   const [isActive, setIsActive] = useState(false);
   const [isListening, setIsListening] = useState(false);
@@ -52,27 +57,57 @@ export default function JarvisVoice({ onSendMessage }: VoiceProps) {
     }
   }, []);
 
+  const clearTranscriptTimer = useCallback(() => {
+    if (transcriptTimerRef.current) {
+      clearTimeout(transcriptTimerRef.current);
+      transcriptTimerRef.current = null;
+    }
+  }, []);
+
   const stopRecognition = useCallback(() => {
     clearRestartTimer();
+    const recognition = recognitionRef.current;
+    if (!recognition) return;
+
     try {
-      recognitionRef.current?.stop();
+      recognition.stop();
     } catch {
-      // Recognition may already be stopped.
+      // It may already be stopped or in the process of stopping.
     }
     setIsListening(false);
   }, [clearRestartTimer]);
 
   const startRecognition = useCallback(() => {
-    if (!activeRef.current || processingRef.current || speakingRef.current) return;
+    if (
+      !activeRef.current ||
+      processingRef.current ||
+      speakingRef.current ||
+      recognitionStartingRef.current ||
+      recognitionRunningRef.current
+    ) return;
+
     const recognition = recognitionRef.current;
     if (!recognition) return;
 
     try {
+      recognitionStartingRef.current = true;
       recognition.start();
+      recognitionRunningRef.current = true;
+      // onstart is not exposed in the local browser type, so release the
+      // start lock shortly after start() succeeds. onend resets both locks.
+      window.setTimeout(() => {
+        recognitionStartingRef.current = false;
+      }, 250);
       setIsListening(true);
       setError("");
-    } catch {
-      // It may already be running; onend will restart it if needed.
+    } catch (err) {
+      recognitionStartingRef.current = false;
+      // InvalidStateError means Chrome is already starting/listening.
+      if (err instanceof DOMException && err.name === "InvalidStateError") {
+        recognitionRunningRef.current = true;
+        return;
+      }
+      console.warn("Jarvis recognition start skipped:", err);
     }
   }, []);
 
@@ -203,32 +238,82 @@ export default function JarvisVoice({ onSendMessage }: VoiceProps) {
     setError("");
     window.speechSynthesis.getVoices();
 
+    // Ignore duplicate start taps while a session is already active.
+    if (activeRef.current) return;
+
+    const sessionId = ++sessionIdRef.current;
     const recognition = new Recognition();
     recognition.lang = "hi-IN";
     recognition.continuous = true;
     recognition.interimResults = true;
 
+    // Start each voice session with a clean transcript buffer.
+    transcriptBufferRef.current = "";
+    clearTranscriptTimer();
+
     recognition.onresult = (event) => {
-      let finalTranscript = "";
+      if (sessionId !== sessionIdRef.current || !activeRef.current) return;
+      let receivedFinalText = "";
+
+      // Only process results that changed in this event. Keep every final
+      // segment instead of submitting as soon as the first word is recognized.
       for (let i = event.resultIndex; i < event.results.length; i++) {
         const result = event.results[i];
-        if (result.isFinal) finalTranscript += result[0].transcript;
+        if (result.isFinal) {
+          const part = result[0]?.transcript?.trim();
+          if (part) receivedFinalText += `${part} `;
+        }
       }
-      if (finalTranscript.trim()) void handleTranscript(finalTranscript);
+
+      if (receivedFinalText.trim()) {
+        transcriptBufferRef.current = [
+          transcriptBufferRef.current.trim(),
+          receivedFinalText.trim(),
+        ]
+          .filter(Boolean)
+          .join(" ");
+      }
+
+      // Wait until the speaker pauses before sending the complete sentence.
+      // Interim events also reset the timer so we don't cut off a long sentence.
+      clearTranscriptTimer();
+      transcriptTimerRef.current = setTimeout(() => {
+        const completeTranscript = transcriptBufferRef.current.trim();
+        if (!completeTranscript) return;
+
+        transcriptBufferRef.current = "";
+        transcriptTimerRef.current = null;
+        void handleTranscript(completeTranscript);
+      }, 1400);
     };
 
     recognition.onerror = (event) => {
-      if (event.error !== "no-speech" && event.error !== "aborted") {
-        console.error("Jarvis STT error:", event.error);
-        setError(`Voice recognition error: ${event.error}`);
-      }
+      // Chrome can emit a delayed `aborted`/`no-speech` event when the user
+      // stops the mic. Ignore events from old sessions and expected shutdowns.
+      if (sessionId !== sessionIdRef.current || !activeRef.current) return;
+      if (event.error === "no-speech" || event.error === "aborted") return;
+
+      console.error("Jarvis STT error:", event.error);
+      const friendlyErrors: Record<string, string> = {
+        "not-allowed": "Microphone permission blocked hai. Chrome site settings mein microphone allow karo.",
+        "service-not-allowed": "Speech service available nahi hai. Internet connection check karke dobara try karo.",
+        "audio-capture": "Microphone access nahi mil raha. Check karo ki mic kisi aur app mein use na ho raha ho.",
+        network: "Voice recognition network error. Internet check karke dobara try karo.",
+      };
+      setError(friendlyErrors[event.error] || `Voice recognition error: ${event.error}`);
+      recognitionRunningRef.current = false;
+      recognitionStartingRef.current = false;
+      setIsListening(false);
     };
 
     recognition.onend = () => {
+      if (sessionId !== sessionIdRef.current) return;
+      recognitionRunningRef.current = false;
+      recognitionStartingRef.current = false;
       setIsListening(false);
       if (activeRef.current && !processingRef.current && !speakingRef.current) {
         clearRestartTimer();
-        restartTimerRef.current = setTimeout(startRecognition, 300);
+        restartTimerRef.current = setTimeout(startRecognition, 500);
       }
     };
 
@@ -236,13 +321,18 @@ export default function JarvisVoice({ onSendMessage }: VoiceProps) {
     activeRef.current = true;
     setIsActive(true);
     startRecognition();
-  }, [clearRestartTimer, handleTranscript, startRecognition]);
+  }, [clearRestartTimer, clearTranscriptTimer, handleTranscript, startRecognition]);
 
   const stopJarvis = useCallback(() => {
+    // Invalidate callbacks before abort(): Chrome may dispatch onerror/onend
+    // asynchronously after the user has already stopped the voice session.
+    sessionIdRef.current += 1;
     activeRef.current = false;
     processingRef.current = false;
     speakingRef.current = false;
     clearRestartTimer();
+    clearTranscriptTimer();
+    transcriptBufferRef.current = "";
 
     try {
       recognitionRef.current?.abort();
@@ -251,20 +341,27 @@ export default function JarvisVoice({ onSendMessage }: VoiceProps) {
     }
 
     recognitionRef.current = null;
+    recognitionStartingRef.current = false;
+    recognitionRunningRef.current = false;
     stopSpeech();
     setIsActive(false);
     setIsListening(false);
     setIsSpeaking(false);
     setIsProcessing(false);
     setError("");
-  }, [clearRestartTimer, stopSpeech]);
+  }, [clearRestartTimer, clearTranscriptTimer, stopSpeech]);
 
   useEffect(() => {
     return () => {
+      sessionIdRef.current += 1;
       activeRef.current = false;
       processingRef.current = false;
       speakingRef.current = false;
+      recognitionStartingRef.current = false;
+      recognitionRunningRef.current = false;
       clearRestartTimer();
+      clearTranscriptTimer();
+      transcriptBufferRef.current = "";
 
       try {
         recognitionRef.current?.abort();
@@ -274,7 +371,7 @@ export default function JarvisVoice({ onSendMessage }: VoiceProps) {
 
       if ("speechSynthesis" in window) window.speechSynthesis.cancel();
     };
-  }, [clearRestartTimer]);
+  }, [clearRestartTimer, clearTranscriptTimer]);
 
   const status = isSpeaking
     ? "Jarvis is speaking"

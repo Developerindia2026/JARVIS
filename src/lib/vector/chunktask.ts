@@ -1,11 +1,10 @@
-export function ChunkCharaters(text: string, chunkSize = 1000, overlap = 150) {
-  const chunks = [];
+import { RecursiveCharacterTextSplitter } from "@langchain/textsplitters";
 
-  for (let i = 0; i < text.length; i += chunkSize - overlap) {
-    const chunk = text.slice(i, i + chunkSize).trim();
+const splitter = new RecursiveCharacterTextSplitter({
+  chunkSize: 1000,
+  chunkOverlap: 150,
+});
 
-    if (chunk) chunks.push(chunk);
-  }
-
-  return chunks;
+export async function ChunkCharacters(text: string) {
+  return splitter.splitText(text);
 }
