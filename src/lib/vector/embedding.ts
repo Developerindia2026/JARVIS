@@ -1,18 +1,39 @@
 import { pipeline } from "@huggingface/transformers";
 
-let extract: any = null;
-export async function generateEmbedding(text: string) {
-  if (!extract) {
-    extract = await pipeline(
+let model: any;
+
+// telling the model that we want to convert document into the vector
+async function GetModel() {
+  if (!model) {
+    model = await pipeline(
       "feature-extraction",
-      '"onnx-community/all-MiniLM-L6-v2-ONNX"',
+      "Xenova/multilingual-e5-small",
     );
   }
+  return model;
+}
 
-  const output = await extract(text, {
+//embedded large documment
+export async function EmbeddingDocument(texts: string[]) {
+  const ai = await GetModel();
+
+  // knowing which text needs to embeed
+  const result = await ai(
+    texts.map((text) => `passage: ${text}`),
+    { pooling: "mean", normalize: true },
+  );
+  //conver the result in javascript
+  return result.tolist();
+}
+
+//embedding single words into vector embedding
+export async function EmbeddedQuery(text: string) {
+  const ai = await GetModel();
+
+  const result = await ai(`query: ${text}`, {
     pooling: "mean",
     normalize: true,
   });
 
-  return Array.from(output.data) as number[];
+  return result.tolist()[0];
 }
