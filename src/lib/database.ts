@@ -1,13 +1,7 @@
 import mongoose from "mongoose";
 
-const MONGODB_URI = "process.env.MONGODB_URI";
+const MONGODB_URI = process.env.MONGODB_URI;
 
-// process.env.MONGODB_URI
-
-/**
- * Cache the connection on `globalThis` so Next.js hot-reload (dev) and repeated
- * route calls reuse one connection instead of opening a new one every request.
- */
 type MongooseCache = {
   conn: typeof mongoose | null;
   promise: Promise<typeof mongoose> | null;
@@ -16,23 +10,39 @@ type MongooseCache = {
 const globalForMongoose = globalThis as typeof globalThis & {
   _mongoose?: MongooseCache;
 };
+
 const cached: MongooseCache = globalForMongoose._mongoose ?? {
   conn: null,
   promise: null,
 };
+
 globalForMongoose._mongoose = cached;
 
 export default async function ConnectDB(): Promise<typeof mongoose> {
+  if (!MONGODB_URI) {
+    throw new Error("MONGODB_URI is missing in environment variables");
+  }
+
+  if (
+    !MONGODB_URI.startsWith("mongodb://") &&
+    !MONGODB_URI.startsWith("mongodb+srv://")
+  ) {
+    throw new Error("Invalid MongoDB connection string format");
+  }
+
   if (cached.conn) return cached.conn;
 
   if (!cached.promise) {
-    cached.promise = mongoose.connect(MONGODB_URI, { bufferCommands: false });
+    cached.promise = mongoose.connect(MONGODB_URI, {
+      bufferCommands: false,
+    });
   }
 
   try {
     cached.conn = await cached.promise;
+    console.log("MongoDB Connected Successfully");
   } catch (error) {
-    cached.promise = null; // allow a retry on the next request
+    cached.promise = null;
     throw error;
   }
 
