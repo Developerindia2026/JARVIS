@@ -1,4 +1,4 @@
-import { firstModel, secondModel, thirdModel } from "@/lib/agentModel";
+import { models } from "@/lib/agentModel";
 import { generateText, tool, isStepCount } from "ai";
 import { NextResponse } from "next/server";
 import z from "zod";
@@ -7,9 +7,12 @@ import { tavily } from "@tavily/core";
 
 // Created once, reused across requests
 const tvly = tavily({ apiKey: process.env.WEBSEARCH });
-const models = [firstModel, secondModel, thirdModel];
 
-const MODEL_TIMEOUT_MS = 10_000;
+// Allow up to 60s on serverless hosts, enough for all three models
+export const maxDuration = 60;
+
+const MODEL_TIMEOUT_MS = 18_000; // whole attempt: both steps and tools
+const STEP_TIMEOUT_MS = 12_000; // a single step
 const FETCH_TIMEOUT_MS = 4_000;
 const COOLDOWN_MS = 60_000;
 
@@ -436,6 +439,7 @@ const tools = {
         const response = await tvly.search(query, {
           searchDepth: "basic",
           maxResults: 3,
+          timeout: 5, // seconds
         });
 
         // Send the model only what it needs
@@ -481,10 +485,15 @@ async function generateWithFallback(message: string) {
         prepareStep: ({ stepNumber }) =>
           stepNumber === 1 ? { toolChoice: "none" as const } : {},
         temperature: 0.5,
-        maxOutputTokens: 256,
-        timeout: MODEL_TIMEOUT_MS,
+        maxOutputTokens: 1024,
+        timeout: { totalMs: MODEL_TIMEOUT_MS, stepMs: STEP_TIMEOUT_MS },
         maxRetries: 0,
       });
+
+      // An empty reply counts as a failure, so the next model gets a turn
+      if (!result.text.trim()) {
+        throw new Error(`Empty response (finishReason: ${result.finishReason})`);
+      }
 
       console.log(`JARVIS model ${i + 1} took ${Date.now() - start}ms`);
       failedUntil.delete(i);
@@ -504,9 +513,10 @@ async function generateWithFallback(message: string) {
 
 export async function POST(request: Request) {
   try {
-    const { message } = await request.json();
+    const body = await request.json().catch(() => null);
+    const message = body?.message;
 
-    if (!message) {
+    if (typeof message !== "string" || !message.trim()) {
       return NextResponse.json(
         { message: "message not received" },
         { status: 400 },
@@ -525,6 +535,13 @@ export async function POST(request: Request) {
 
     const providerError = error as { statusCode?: number; status?: number };
     const status = providerError.statusCode ?? providerError.status;
+
+    if (error instanceof Error && ["TimeoutError", "AbortError"].includes(error.name)) {
+      return NextResponse.json(
+        { message: "AI provider took too long to respond", code: "PROVIDER_TIMEOUT" },
+        { status: 504 },
+      );
+    }
 
     if (status === 429) {
       return NextResponse.json(
