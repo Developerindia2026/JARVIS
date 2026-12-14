@@ -1,12 +1,13 @@
 import { models } from '@/lib/agentModel';
 import { generateText, tool, isStepCount } from 'ai';
+import type { ToolSet } from 'ai';
 import { NextResponse } from 'next/server';
 import { cookies } from 'next/headers';
 import jwt, { JwtPayload } from 'jsonwebtoken';
 import ConnectDB from '@/lib/database';
 import chunkData from '@/models/chunkData';
 import { SingleEmbeddingQuery } from '@/lib/vector/embedding';
-import z from 'zod';
+import { z } from 'zod';
 import { cache } from '@/lib/cache';
 import { tavily } from '@tavily/core';
 import { connectPlaywright } from '@/lib/mcp/playWright';
@@ -24,6 +25,13 @@ const COOLDOWN_MS = 60_000;
 
 // Models that failed recently are skipped for a while
 const failedUntil = new Map<number, number>();
+
+class BrowserMcpUnavailableError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'BrowserMcpUnavailableError';
+  }
+}
 
 const INSTRUCTIONS = `You are JARVIS, a sophisticated personal AI assistant designed and developed by Deepanshu Arya.
 
@@ -253,7 +261,7 @@ async function generateWithFallback(message: string, ragContext = '') {
     let mcpClient: { close: () => Promise<void> } | undefined;
 
     try {
-      let availableTools = tools;
+      let availableTools: ToolSet = tools as ToolSet;
 
       // Connect Playwright only for browser-related requests
       if (useBrowser) {
@@ -262,13 +270,15 @@ async function generateWithFallback(message: string, ragContext = '') {
 
         // Disable unrestricted code execution
         const safeBrowserTools = Object.fromEntries(
-          Object.entries(connection.tools).filter(([name]) => name !== 'browser_run_code_unsafe')
-        );
+          Object.entries(connection.tools).filter(
+            ([name]) => name !== 'browser_run_code_unsafe'
+          )
+        ) as ToolSet;
 
         availableTools = {
           ...tools,
           ...safeBrowserTools,
-        };
+        } as ToolSet;
       }
 
       const result = await generateText({
@@ -325,6 +335,14 @@ BROWSER AUTOMATION RULES:
       failedUntil.delete(i);
       return result;
     } catch (error) {
+      if (
+        useBrowser &&
+        error instanceof Error &&
+        error.message.startsWith('PLAYWRIGHT_MCP_')
+      ) {
+        throw new BrowserMcpUnavailableError(error.message);
+      }
+
       lastError = error;
       failedUntil.set(i, Date.now() + COOLDOWN_MS);
 
@@ -404,6 +422,18 @@ export async function POST(request: Request) {
     });
   } catch (error: unknown) {
     console.error('JARVIS API Error:', error);
+
+    if (error instanceof BrowserMcpUnavailableError) {
+      return NextResponse.json(
+        {
+          message:
+            'Browser automation is not connected. Start the local Playwright MCP server and verify its HTTP endpoint.',
+          code: 'BROWSER_MCP_UNAVAILABLE',
+          detail: error.message,
+        },
+        { status: 503 }
+      );
+    }
 
     const providerError = error as { statusCode?: number; status?: number };
     const status = providerError.statusCode ?? providerError.status;
