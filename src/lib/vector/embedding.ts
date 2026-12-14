@@ -19,12 +19,28 @@ let extractorPromise: Promise<FeatureExtractor> | null = null;
 
 async function loadExtractor(): Promise<FeatureExtractor> {
   // Loaded on demand, so a loading failure can be caught by the caller.
-  const { env, pipeline } = await import("@huggingface/transformers");
+  let transformers: typeof import("@huggingface/transformers");
+  try {
+    transformers = await import("@huggingface/transformers");
+  } catch (error) {
+    // Usually means onnxruntime-node was not shipped with the function.
+    // Fix: outputFileTracingIncludes in next.config.ts + scripts/check-trace.js.
+    throw new Error(
+      "[embedding] Failed to load @huggingface/transformers / onnxruntime-node. " +
+        "The ONNX Runtime files are probably missing from this deployment. " +
+        `Original error: ${error instanceof Error ? error.message : String(error)}`,
+      { cause: error },
+    );
+  }
+
+  const { env, pipeline } = transformers;
 
   // Vercel only allows writes to the temp directory. This also works on Windows.
   env.cacheDir = path.join(os.tmpdir(), "transformers-cache");
 
+  console.log(`[embedding] Loading model ${MODEL_ID} (cache: ${env.cacheDir})`);
   const instance = await pipeline("feature-extraction", MODEL_ID);
+  console.log(`[embedding] Model ${MODEL_ID} ready`);
   return instance as unknown as FeatureExtractor;
 }
 

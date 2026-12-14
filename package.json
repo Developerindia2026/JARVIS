@@ -4,7 +4,7 @@
   "private": true,
   "scripts": {
     "dev": "next dev",
-    "build": "next build && node scripts/check-trace.js",
+    "build": "next build && node scripts/check-trace.mjs",
     "start": "next start",
     "lint": "eslint"
   },
