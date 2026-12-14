@@ -41,6 +41,18 @@ function forEachRoute(files: string[]): Record<string, string[]> {
   return Object.fromEntries(EMBEDDING_ROUTES.map((route) => [route, files]));
 }
 
+/**
+ * /api/tts (JARVIS voice) runs a Piper Hindi voice with sherpa-onnx-node.
+ * Its native addon is loaded by a dynamic path, and the voice model is read
+ * from disk, so both must be added to the function explicitly. The model is
+ * downloaded by scripts/download-tts-model.mjs (prebuild/predev).
+ */
+const TTS_FILES = [
+  "./node_modules/sherpa-onnx-node/**/*",
+  "./node_modules/sherpa-onnx-linux-x64/**/*",
+  "./models/tts/**/*",
+];
+
 const nextConfig: NextConfig = {
   cacheComponents: true,
   partialPrefetching: true,
@@ -56,9 +68,12 @@ const nextConfig: NextConfig = {
 
   // Load Transformers.js and ONNX Runtime from node_modules at runtime
   // instead of bundling them (they contain native .node binaries).
-  serverExternalPackages: ["@huggingface/transformers", "onnxruntime-node"],
+  serverExternalPackages: ["@huggingface/transformers", "onnxruntime-node", "sherpa-onnx-node"],
 
-  outputFileTracingIncludes: forEachRoute(ONNX_RUNTIME_FILES),
+  outputFileTracingIncludes: {
+    ...forEachRoute(ONNX_RUNTIME_FILES),
+    "/api/tts": TTS_FILES,
+  },
   outputFileTracingExcludes: forEachRoute(UNUSED_ONNX_BINARIES),
 };
 

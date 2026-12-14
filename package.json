@@ -3,13 +3,16 @@
   "version": "0.1.0",
   "private": true,
   "scripts": {
+    "predev": "node scripts/download-tts-model.mjs",
     "dev": "next dev",
+    "prebuild": "node scripts/download-tts-model.mjs",
     "build": "next build && node scripts/check-trace.mjs",
     "start": "next start",
     "lint": "eslint"
   },
   "dependencies": {
     "@ai-sdk/google": "^4.0.137",
+    "@ai-sdk/mcp": "^2.0.115",
     "@ai-sdk/openai-compatible": "^3.0.104",
     "@ai-sdk/react": "^4.0.198",
     "@huggingface/transformers": "^4.3.2",
@@ -38,7 +41,7 @@
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "sherpa-onnx": "^2.0.4",
-    "sherpa-onnx-node": "^2.0.4",
+    "sherpa-onnx-node": "1.13.8",
     "zod": "^4.6.7"
   },
   "devDependencies": {
