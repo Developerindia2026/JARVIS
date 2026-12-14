@@ -4,7 +4,6 @@ import Link from 'next/link';
 import AuthShell from '@/components/auth/AuthShell';
 import React, { useState } from 'react';
 import axios from 'axios';
-import { useRouter } from 'next/navigation';
 
 const inputClass =
   'w-full rounded-xl border border-transparent bg-slate-100 px-4 py-3 text-sm text-slate-900 outline-none transition duration-300 placeholder:text-slate-400 hover:bg-slate-200/70 focus:border-emerald-600 focus:bg-white focus:shadow-[0_0_0_4px_rgba(5,150,105,0.12)]';
@@ -13,8 +12,6 @@ const labelClass = 'mb-1.5 block text-sm font-semibold text-slate-800';
 
 /** Signup page ( /auth/signup ) */
 export default function SignupPage() {
-  const router = useRouter();
-
   const [formData, setFormData] = useState({
     username: '',
     email: '',
@@ -37,7 +34,11 @@ export default function SignupPage() {
 
     try {
       await axios.post('/api/auth/signup', formData);
-      router.push('/');
+      // Full navigation (not router.push): the client router may have cached the
+      // earlier "/ → /auth/login" redirect from when there was no token cookie.
+      // A real page load sends the new cookie to the proxy and opens the dashboard.
+      window.location.replace('/');
+      // loading stays true while the browser moves to the dashboard
     } catch (err) {
       console.error('[signup] failed:', err);
 
@@ -46,7 +47,6 @@ export default function SignupPage() {
         ? err.response?.data?.message
         : undefined;
       setError(message ?? 'Something went wrong. Please try again.');
-    } finally {
       setLoading(false);
     }
   };

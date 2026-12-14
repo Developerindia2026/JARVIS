@@ -55,6 +55,13 @@ const fetchJson = async (url: string) => {
   return response.json();
 };
 
+type GeoLocation = {
+  name: string;
+  country: string;
+  latitude: number;
+  longitude: number;
+};
+
 const tools = {
   getCurrentWeather: tool({
     description: "Get current weather of a city.",
@@ -70,13 +77,13 @@ const tools = {
 
         // City coordinates don't change, so cache them for a day
         const geoKey = `geo_${name}`;
-        let location: any = cache.get(geoKey);
+        let location = cache.get<GeoLocation>(geoKey);
 
         if (!location) {
           const geoData = await fetchJson(
             `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(name)}&count=1`,
           );
-          location = geoData.results?.[0];
+          location = geoData.results?.[0] as GeoLocation | undefined;
           if (!location) return { error: "City not found" };
           cache.set(geoKey, location, 86400);
         }
@@ -161,9 +168,11 @@ function needsTools(message: string): boolean {
  * normal chat without document context.
  */
 async function retrieveRAGContext(message: string, userId: string) {
-  await ConnectDB();
-
-  const queryVector = await SingleEmbeddingQuery(message);
+  // Independent work: connect to Mongo while the query embedding is computed
+  const [queryVector] = await Promise.all([
+    SingleEmbeddingQuery(message),
+    ConnectDB(),
+  ]);
 
   const results = await chunkData.aggregate([
     {
@@ -291,16 +300,13 @@ export async function POST(request: Request) {
       const token = cookieStore.get("token")?.value;
       const jwtSecret = process.env.JWTKEY;
 
-      if (token && jwtSecret) {
+      // Only touch the session when the message actually asks about documents
+      if (token && jwtSecret && needsRAG(message)) {
         const decoded = jwt.verify(token, jwtSecret) as JwtPayload & {
           id?: string;
         };
 
-        if (
-          typeof decoded.id === "string" &&
-          decoded.id.trim() &&
-          needsRAG(message)
-        ) {
+        if (typeof decoded.id === "string" && decoded.id.trim()) {
           const ragStart = Date.now();
           try {
             ragContext = await retrieveRAGContext(message, decoded.id);

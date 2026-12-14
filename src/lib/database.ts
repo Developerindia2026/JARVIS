@@ -33,14 +33,22 @@ export default async function ConnectDB(): Promise<typeof mongoose> {
   if (cached.conn) return cached.conn;
 
   if (!cached.promise) {
-    cached.promise = mongoose.connect(MONGODB_URI, {
-      bufferCommands: false,
-    });
+    cached.promise = mongoose
+      .connect(MONGODB_URI, {
+        bufferCommands: false,
+        maxPoolSize: 10, // reuse sockets across concurrent requests
+        minPoolSize: 1, // keep one socket warm so the next request skips the TLS handshake
+        serverSelectionTimeoutMS: 5000, // fail fast instead of hanging ~30s when Mongo is unreachable
+        family: 4, // skip slow IPv6 DNS attempts (common on Windows / some hosts)
+      })
+      .then((connection) => {
+        console.log("MongoDB Connected Successfully");
+        return connection;
+      });
   }
 
   try {
     cached.conn = await cached.promise;
-    console.log("MongoDB Connected Successfully");
   } catch (error) {
     cached.promise = null;
     throw error;

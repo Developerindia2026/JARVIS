@@ -35,11 +35,12 @@ export default function LoginPage() {
       // by the server/middleware on the destination page.
       if (response.status >= 200 && response.status < 300) {
         window.location.replace('/');
+        return; // loading stays true while the browser moves to the dashboard
       }
+      setLoading(false);
     } catch (err) {
       console.error(err);
       setError('Login failed. Please check your details and try again.');
-    } finally {
       setLoading(false);
     }
   };

@@ -16,15 +16,13 @@ import {
 } from "react";
 import { display } from "@/lib/fonts";
 import axios from "axios";
-import { useRouter } from "next/navigation";
 import JarvisVoice from "./wakeJarvis";
 import FileUpload from "./fileUpload";
+import { getGreeting } from "@/lib/greeting";
 // ============================================================
 // 2. STATIC DATA
 // ============================================================
 
-const USER_NAME = "Deepanshu Arya";
-const GREETING = "Good afternoon";
 const PLAN = "Free plan";
 
 const SUGGESTIONS = [
@@ -295,7 +293,6 @@ function JarvisCore({
 // ============================================================
 
 export default function Dashboard() {
-  const router = useRouter();
   // ----------------------------------------------------------
   // 5.1 STATE MANAGEMENT
   // ----------------------------------------------------------
@@ -303,12 +300,43 @@ export default function Dashboard() {
   // INPUT: Text currently typed by the user.
   const [input, setInput] = useState("");
 
+  // USER: Name of the signed-in user, loaded from MongoDB via /api/greet.
+  const [userName, setUserName] = useState("");
+  // GREETING: Based on the user's local time, so it is set in the browser.
+  const [greeting, setGreeting] = useState("Hello");
+
+  useEffect(() => {
+    const controller = new AbortController();
+
+    axios
+      .get<{ data?: string }>("/api/greet", { signal: controller.signal })
+      .then((response) => {
+        setGreeting(getGreeting());
+        setUserName(response.data.data ?? "");
+      })
+      .catch((error) => {
+        if (axios.isCancel(error)) return;
+        setGreeting(getGreeting());
+        // Token missing, expired or user deleted: go back to login
+        if (axios.isAxiosError(error) && [401, 404].includes(error.response?.status ?? 0)) {
+          window.location.replace("/auth/login");
+          return;
+        }
+        console.error("[greet] could not load the user name:", error);
+      });
+
+    return () => controller.abort();
+  }, []);
+
   // THEME: Remember the user's selected theme between visits.
   const [isDark, setIsDark] = useState(false);
 
   useEffect(() => {
-    const savedTheme = window.localStorage.getItem("jarvis-theme");
-    setIsDark(savedTheme === "dark");
+    // Read the saved theme after hydration (localStorage does not exist on the server)
+    const frame = window.requestAnimationFrame(() => {
+      setIsDark(window.localStorage.getItem("jarvis-theme") === "dark");
+    });
+    return () => window.cancelAnimationFrame(frame);
   }, []);
 
   // CHAT OUTPUT: Stores both user and assistant messages.
@@ -485,8 +513,10 @@ export default function Dashboard() {
 
   const handleLogout = async () => {
     try {
-      const response = await axios.post(`/api/auth/logout`);
-      router.push(`/auth/login`);
+      await axios.post(`/api/auth/logout`);
+      // Full navigation so the proxy sees the cleared cookie (a cached
+      // client-side route could otherwise bounce back to the dashboard).
+      window.location.replace(`/auth/login`);
     } catch (error) {
       console.log(error);
       alert(`internal server errror`);
@@ -627,11 +657,11 @@ export default function Dashboard() {
                 <span
                   className={`flex h-8 w-8 items-center justify-center rounded-full text-sm font-bold text-white shadow-sm ring-2 ring-white ${GREEN_GRADIENT}`}
                 >
-                  {USER_NAME.charAt(0)}
+                  {userName.charAt(0).toUpperCase()}
                 </span>
 
                 <span className="hidden max-w-32 truncate text-sm font-semibold text-slate-800 sm:block">
-                  {USER_NAME}
+                  {userName}
                 </span>
 
                 <svg
@@ -661,12 +691,12 @@ export default function Dashboard() {
 
                   <div className="relative flex items-center gap-3">
                     <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-white text-base font-bold text-[#073d2e]">
-                      {USER_NAME.charAt(0)}
+                      {userName.charAt(0).toUpperCase()}
                     </span>
 
                     <div className="min-w-0">
                       <p className="truncate text-sm font-semibold">
-                        {USER_NAME}
+                        {userName}
                       </p>
 
                       <p className="text-xs text-emerald-50/70">{PLAN}</p>
@@ -723,9 +753,9 @@ export default function Dashboard() {
                   <JarvisCore className="jv-hero mx-auto mb-6" />
 
                   <h1 className="font-[family-name:var(--font-display)] break-words text-2xl font-bold tracking-tight text-slate-900 sm:text-4xl lg:text-5xl">
-                    {GREETING},{" "}
+                    {greeting}{userName ? "," : ""}{" "}
                     <span className="jv-shimmer bg-[linear-gradient(90deg,#0b6a4f,#22a77d,#0d9488,#0b6a4f)] bg-[length:200%_auto] bg-clip-text text-transparent">
-                      {USER_NAME}
+                      {userName}
                     </span>
                   </h1>
 
