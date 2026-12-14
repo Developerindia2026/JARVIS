@@ -23,7 +23,10 @@ const ONNX_RUNTIME_FILES = [
 
 /**
  * Vercel functions run on Linux x64 without a GPU, so every other binary is
- * dead weight. Dropping them keeps the function under Vercel's size limit.
+ * dead weight. Best effort only: Next.js 16 (Turbopack) currently does not
+ * remove files that the tracer itself found, so these may still be shipped.
+ * scripts/check-trace.mjs prints a warning when that happens.
+ * The big GPU (CUDA) files are prevented at install time instead, in .npmrc.
  */
 const UNUSED_ONNX_BINARIES = [
   "./node_modules/**/onnxruntime-node/bin/napi-v*/darwin/**",

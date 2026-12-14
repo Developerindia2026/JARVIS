@@ -28,11 +28,13 @@ const REQUIRED_FILES = [
 const UNWANTED_PATTERN =
   /onnxruntime-node\/bin\/napi-v\d+\/(darwin|win32|linux\/arm64)\/|libonnxruntime_providers_/;
 
-// Next.js applies outputFileTracingExcludes correctly only on Linux/macOS
-// (on Windows it builds the patterns with backslashes, so they never match).
-// Vercel builds on Linux, so there unwanted files are an error; locally on
-// Windows they are only a warning.
-const UNWANTED_IS_ERROR = process.platform !== "win32";
+// Unused binaries only make the function bigger; they do not break it.
+// onnxruntime-node's binding.js loads its binary with a dynamic path
+// (`../bin/napi-v6/${process.platform}/${process.arch}/...`), so the file
+// tracer picks up every platform, and Next.js 16 (Turbopack) does not apply
+// outputFileTracingExcludes to them. So this is a warning, not a build error.
+// If Vercel ever reports "function size exceeds limit", this is the place to look.
+const UNWANTED_IS_ERROR = false;
 
 console.log(`[check-trace] Commit: ${process.env.VERCEL_GIT_COMMIT_SHA || "local"}`);
 
@@ -83,8 +85,8 @@ if (errors > 0) {
 
 if (warnings > 0) {
   console.warn(
-    "[check-trace] Passed with warnings (unused binaries are expected in local Windows builds; " +
-      "they are removed on Vercel's Linux build).",
+    "[check-trace] Passed with warnings. All required ONNX Runtime files are present; " +
+      "the unused binaries only add size.",
   );
 } else {
   console.log("[check-trace] All ONNX Runtime files are traced correctly.");
