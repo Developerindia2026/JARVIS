@@ -1,0 +1,12 @@
+{
+  "name": "jarvis-desktop-agent",
+  "version": "1.0.0",
+  "description": "Jarvis Windows Desktop Agent",
+  "main": "src/main.cjs",
+  "scripts": {
+    "start": "electron ."
+  },
+  "devDependencies": {
+    "electron": "latest"
+  }
+}

@@ -1,4 +1,36 @@
+# JARVIS
+
+A voice and chat assistant that controls this Windows computer and your Chrome browser.
+
+```bash
+npm run dev     # http://localhost:3000 (only reachable from this computer)
+npm test        # command parser, safety rules and speech
+```
+
+- **Instant commands** ("okay jarvis, youtube kholo") run without the AI model: `src/lib/jarvis/commands.ts`
+- **Everything else** goes to the AI model with computer and browser tools: `src/lib/jarvis/agent.ts`, `tools.ts`
+- **Calendar and alarms**: `src/lib/schedule/`. `clock.ts` runs inside the server and speaks through the open tab, or directly through the speakers when no tab is open
+- **Safety rules** (what needs a "haan", what is never allowed): `src/lib/jarvis/policy.ts`
+- Old versions of files that Jarvis changes are kept in `%USERPROFILE%\.jarvis\backups`
+
+Optional `.env` settings:
+
+| Name | Purpose |
+| --- | --- |
+| `PLAYWRIGHT_MCP_EXTENSION_TOKEN` | Token shown by the Playwright Extension; skips its "Allow" page |
+| `PLAYWRIGHT_MCP_PROFILE_DIR_NAME` | Chrome profile with the extension, e.g. `Profile 1` (found automatically) |
+| `JARVIS_OWNER_EMAIL` | Only this account may control the computer |
+| `JARVIS_COMPUTER_ACCESS=off` | Turns computer control off |
+
+---
+
 This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+
+## Interface and voice
+
+- **Voice**: `src/lib/voice/`. A Hindi male voice (Piper "Rohan", IIT Madras data) that runs on this computer: free, offline, no account. `engine.ts` has the pitch and echo settings; `hinglish.ts` turns Roman Hinglish into Devanagari so it is pronounced correctly. Add missing words to its list
+- **HUD**: `src/components/hud/`. The reactor, the side panels (real CPU, memory, disk and schedules) and the popup for news and reports
+- **News**: `src/lib/jarvis/news.ts`, from the Google News feed
 
 ## Getting Started
 

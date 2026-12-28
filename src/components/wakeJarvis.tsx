@@ -1,9 +1,25 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useImperativeHandle, useRef, useState, type Ref } from 'react';
+import { Mic, PictureInPicture2, Square } from 'lucide-react';
+import { createSentenceSplitter } from '@/lib/speech';
+import { VoicePlayer } from '@/lib/voicePlayer';
+import JarvisWidget, { useJarvisWidget, type WidgetPhase } from './JarvisWidget';
+
+export type VoiceHandle = {
+  /** Speaks a reminder, also while the microphone is off. False: the browser blocks sound. */
+  announce: (text: string) => boolean;
+};
 
 type VoiceProps = {
-  onSendMessage: (text: string) => Promise<string | null>;
+  ref?: Ref<VoiceHandle>;
+  /** True while any request runs, also a typed one */
+  busy: boolean;
+  /** Current step, e.g. "File padh raha hoon" */
+  taskStatus: string;
+  onPhaseChange: (phase: WidgetPhase) => void;
+  /** Calls onText with each piece of the reply; resolves when the reply is complete. */
+  onSendMessage: (text: string, onText: (text: string) => void) => Promise<string | null>;
 };
 
 type SpeechRecognitionAlternativeLike = { transcript: string };
@@ -36,28 +52,35 @@ type SpeechWindow = Window & {
   webkitSpeechRecognition?: new () => SpeechRecognitionLike;
 };
 
-const RESTART_DELAY_MS = 700;
-const TRANSCRIPT_PAUSE_MS = 1200;
+const RESTART_DELAY_MS = 250;
+// Chrome has already waited for a pause before it marks a sentence as final
+const TRANSCRIPT_PAUSE_MS = 500;
 
-export default function JarvisVoice({ onSendMessage }: VoiceProps) {
+export default function JarvisVoice({ ref, busy, taskStatus, onPhaseChange, onSendMessage }: VoiceProps) {
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
   const activeRef = useRef(false);
   const processingRef = useRef(false);
   const speakingRef = useRef(false);
-  const currentUtteranceRef = useRef<SpeechSynthesisUtterance | null>(null);
+  // Reminders being spoken; the microphone must not hear them
+  const announcingRef = useRef(0);
+  const [player] = useState(() => new VoicePlayer());
   const restartTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const transcriptTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const transcriptBufferRef = useRef('');
   const sessionIdRef = useRef(0);
   const recognitionStartingRef = useRef(false);
   const recognitionRunningRef = useRef(false);
-  const manuallyStoppingRef = useRef(false);
 
   const [isActive, setIsActive] = useState(false);
   const [isListening, setIsListening] = useState(false);
   const [isSpeaking, setIsSpeaking] = useState(false);
   const [isProcessing, setIsProcessing] = useState(false);
   const [error, setError] = useState('');
+  // Shown in the floating widget
+  const [isAnnouncing, setIsAnnouncing] = useState(false);
+  const [heard, setHeard] = useState('');
+  const [saying, setSaying] = useState('');
+  const widget = useJarvisWidget();
 
   const clearRestartTimer = useCallback(() => {
     if (restartTimerRef.current !== null) {
@@ -78,9 +101,9 @@ export default function JarvisVoice({ onSendMessage }: VoiceProps) {
     const recognition = recognitionRef.current;
     if (!recognition) return;
 
-    manuallyStoppingRef.current = true;
     try {
-      recognition.stop();
+      // abort() frees the microphone at once; the text was already received
+      recognition.abort();
     } catch {
       // The recognition service may already be stopped.
       recognitionRunningRef.current = false;
@@ -94,6 +117,7 @@ export default function JarvisVoice({ onSendMessage }: VoiceProps) {
       !activeRef.current ||
       processingRef.current ||
       speakingRef.current ||
+      announcingRef.current > 0 ||
       recognitionStartingRef.current ||
       recognitionRunningRef.current
     ) {
@@ -104,7 +128,6 @@ export default function JarvisVoice({ onSendMessage }: VoiceProps) {
     if (!recognition) return;
 
     clearRestartTimer();
-    manuallyStoppingRef.current = false;
     recognitionStartingRef.current = true;
 
     try {
@@ -128,103 +151,57 @@ export default function JarvisVoice({ onSendMessage }: VoiceProps) {
 
   const stopSpeech = useCallback(() => {
     speakingRef.current = false;
-    currentUtteranceRef.current = null;
-    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-      window.speechSynthesis.cancel();
-    }
+    player.cancel();
     setIsSpeaking(false);
-  }, []);
+  }, [player]);
 
-  const speak = useCallback(
-    (text: string, sessionId: number) => {
-      const cleanText = text.trim();
-
-      if (!activeRef.current || sessionId !== sessionIdRef.current) {
-        processingRef.current = false;
-        setIsProcessing(false);
-        return;
-      }
-
-      if (!cleanText) {
-        processingRef.current = false;
-        setIsProcessing(false);
-        startRecognition();
-        return;
-      }
-
-      if (!('speechSynthesis' in window)) {
-        setError('Is browser mein voice output supported nahi hai.');
-        processingRef.current = false;
-        setIsProcessing(false);
-        startRecognition();
-        return;
-      }
-
-      const synthesis = window.speechSynthesis;
-      synthesis.cancel();
-
-      const utterance = new SpeechSynthesisUtterance(cleanText);
-      const voices = synthesis.getVoices();
-      let savedVoiceURI = '';
-
-      try {
-        savedVoiceURI = window.localStorage.getItem('jarvis-voice-uri') || '';
-      } catch {
-        // Browser storage may be unavailable; use the best available voice.
-      }
-
-      const preferredVoice = voices.find((voice) => voice.voiceURI === savedVoiceURI);
-      const hindiVoice = voices.find((voice) => voice.lang.toLowerCase().startsWith('hi'));
-      const indianEnglishVoice = voices.find((voice) => voice.lang.toLowerCase() === 'en-in');
-      const selectedVoice = preferredVoice || hindiVoice || indianEnglishVoice || voices[0];
-
-      if (selectedVoice) {
-        utterance.voice = selectedVoice;
-        utterance.lang = selectedVoice.lang;
-      } else {
-        utterance.lang = 'hi-IN';
-      }
-
-      utterance.rate = 1;
-      utterance.pitch = 0.9;
-      utterance.volume = 1;
-
-      currentUtteranceRef.current = utterance;
-      speakingRef.current = true;
-      setIsSpeaking(true);
-      setError('');
-
+  /** Speaks sentences one after another while the reply is still arriving. */
+  const createSpeaker = useCallback(
+    (sessionId: number) => {
+      const splitter = createSentenceSplitter();
+      let waiting = 0;
+      let replyComplete = false;
       let finished = false;
-      const finish = () => {
-        if (
-          finished ||
-          currentUtteranceRef.current !== utterance ||
-          sessionId !== sessionIdRef.current
-        ) {
-          return;
-        }
 
+      // Listen again only when the reply is complete and everything was spoken
+      const finishIfDone = () => {
+        if (finished || !replyComplete || waiting > 0 || sessionId !== sessionIdRef.current) return;
         finished = true;
-        currentUtteranceRef.current = null;
         speakingRef.current = false;
         processingRef.current = false;
         setIsSpeaking(false);
         setIsProcessing(false);
+        setHeard('');
         startRecognition();
       };
 
-      utterance.onend = finish;
-      utterance.onerror = (event) => {
-        if (sessionId !== sessionIdRef.current) return;
-        console.error('Jarvis TTS error:', event.error);
-        setError(`Voice output error: ${event.error}`);
-        finish();
+      const say = (sentence: string) => {
+        if (!activeRef.current || sessionId !== sessionIdRef.current) return;
+
+        waiting += 1;
+        speakingRef.current = true;
+        setIsSpeaking(true);
+        player.say(sentence, {
+          onStart: () => {
+            if (sessionId === sessionIdRef.current) setSaying(sentence);
+          },
+          onEnd: () => {
+            waiting -= 1;
+            finishIfDone();
+          },
+        });
       };
 
-      synthesis.speak(utterance);
-      if (synthesis.paused) synthesis.resume();
+      return {
+        push: (text: string) => splitter.push(text).forEach(say),
+        end: () => {
+          splitter.flush().forEach(say);
+          replyComplete = true;
+          finishIfDone();
+        },
+      };
     },
-    [startRecognition]
+    [player, startRecognition]
   );
 
   const handleTranscript = useCallback(
@@ -241,32 +218,66 @@ export default function JarvisVoice({ onSendMessage }: VoiceProps) {
 
       processingRef.current = true;
       setIsProcessing(true);
-      setIsListening(false);
+      setHeard(message);
+      setSaying('');
+      setError('');
       clearTranscriptTimer();
       stopRecognition();
 
+      const speaker = createSpeaker(sessionId);
       try {
-        const answer = await onSendMessage(message);
-        if (!activeRef.current || sessionId !== sessionIdRef.current) return;
-
-        if (answer?.trim()) {
-          speak(answer, sessionId);
-        } else {
-          processingRef.current = false;
-          setIsProcessing(false);
-          startRecognition();
+        const answer = await onSendMessage(message, speaker.push);
+        if (answer === null && sessionId === sessionIdRef.current) {
+          setError('Jarvis jawab nahi de paya. Dobara boliye.');
         }
       } catch (err) {
-        if (sessionId !== sessionIdRef.current) return;
         console.error('JARVIS request failed:', err);
-        processingRef.current = false;
-        setIsProcessing(false);
-        setError(err instanceof Error ? err.message : 'Jarvis response nahi de paya.');
-        startRecognition();
+        if (sessionId === sessionIdRef.current) {
+          setError(err instanceof Error ? err.message : 'Jarvis response nahi de paya.');
+        }
+      } finally {
+        speaker.end();
       }
     },
-    [clearTranscriptTimer, onSendMessage, speak, startRecognition, stopRecognition]
+    [clearTranscriptTimer, createSpeaker, onSendMessage, stopRecognition]
   );
+
+  const announce = useCallback(
+    (text: string): boolean => {
+      // Chrome stays silent until the user has clicked somewhere on the page
+      if (navigator.userActivation?.hasBeenActive === false) return false;
+      const splitter = createSentenceSplitter();
+      const sentences = [...splitter.push(text), ...splitter.flush()];
+      if (!sentences.length) return true;
+
+      announcingRef.current += 1;
+      stopRecognition();
+      setIsAnnouncing(true);
+
+      let left = sentences.length;
+      sentences.forEach((sentence) =>
+        // Waits for a reply that is being spoken
+        player.say(sentence, {
+          onStart: () => setSaying(sentence),
+          onEnd: () => {
+            left -= 1;
+            if (left > 0) return;
+            announcingRef.current -= 1;
+            if (announcingRef.current > 0) return;
+            setIsAnnouncing(false);
+            startRecognition();
+          },
+        })
+      );
+      return true;
+    },
+    [player, startRecognition, stopRecognition]
+  );
+
+  // Loading takes a few seconds, so start before the first word is needed
+  useEffect(() => player.warmUp(), [player]);
+
+  useImperativeHandle(ref, () => ({ announce }), [announce]);
 
   const stopJarvis = useCallback(() => {
     // Invalidate async callbacks before aborting recognition or TTS.
@@ -274,7 +285,6 @@ export default function JarvisVoice({ onSendMessage }: VoiceProps) {
     activeRef.current = false;
     processingRef.current = false;
     speakingRef.current = false;
-    manuallyStoppingRef.current = true;
     clearRestartTimer();
     clearTranscriptTimer();
     transcriptBufferRef.current = '';
@@ -293,6 +303,7 @@ export default function JarvisVoice({ onSendMessage }: VoiceProps) {
     setIsListening(false);
     setIsSpeaking(false);
     setIsProcessing(false);
+    setHeard('');
     setError('');
   }, [clearRestartTimer, clearTranscriptTimer, stopSpeech]);
 
@@ -307,15 +318,10 @@ export default function JarvisVoice({ onSendMessage }: VoiceProps) {
       return;
     }
 
-    if (!('speechSynthesis' in window)) {
-      setError('Is browser mein SpeechSynthesis supported nahi hai.');
-      return;
-    }
-
     clearRestartTimer();
     clearTranscriptTimer();
     setError('');
-    window.speechSynthesis.getVoices();
+    player.prepare();
 
     const sessionId = ++sessionIdRef.current;
     let recognition: SpeechRecognitionLike;
@@ -335,7 +341,6 @@ export default function JarvisVoice({ onSendMessage }: VoiceProps) {
     transcriptBufferRef.current = '';
     recognitionStartingRef.current = false;
     recognitionRunningRef.current = false;
-    manuallyStoppingRef.current = false;
     recognitionRef.current = recognition;
     activeRef.current = true;
     setIsActive(true);
@@ -345,7 +350,6 @@ export default function JarvisVoice({ onSendMessage }: VoiceProps) {
       if (sessionId !== sessionIdRef.current || !activeRef.current) return;
       recognitionStartingRef.current = false;
       recognitionRunningRef.current = true;
-      manuallyStoppingRef.current = false;
       setIsListening(true);
       setError('');
     };
@@ -354,11 +358,14 @@ export default function JarvisVoice({ onSendMessage }: VoiceProps) {
       if (sessionId !== sessionIdRef.current || !activeRef.current) return;
 
       let receivedFinalText = '';
+      let unfinishedText = '';
       for (let index = event.resultIndex; index < event.results.length; index += 1) {
         const result = event.results[index];
         if (result.isFinal) {
           const part = result[0]?.transcript?.trim();
           if (part) receivedFinalText += `${part} `;
+        } else {
+          unfinishedText += result[0]?.transcript ?? '';
         }
       }
 
@@ -367,6 +374,8 @@ export default function JarvisVoice({ onSendMessage }: VoiceProps) {
           .filter(Boolean)
           .join(' ');
       }
+
+      setHeard(`${transcriptBufferRef.current} ${unfinishedText}`.trim());
 
       // Submit only after a pause, so one sentence is not split into many calls.
       clearTranscriptTimer();
@@ -437,8 +446,7 @@ export default function JarvisVoice({ onSendMessage }: VoiceProps) {
       if (
         activeRef.current &&
         !processingRef.current &&
-        !speakingRef.current &&
-        !manuallyStoppingRef.current
+        !speakingRef.current
       ) {
         clearRestartTimer();
         restartTimerRef.current = setTimeout(() => {
@@ -449,7 +457,7 @@ export default function JarvisVoice({ onSendMessage }: VoiceProps) {
     };
 
     startRecognition();
-  }, [clearRestartTimer, clearTranscriptTimer, handleTranscript, startRecognition]);
+  }, [clearRestartTimer, clearTranscriptTimer, handleTranscript, player, startRecognition]);
 
   useEffect(() => {
     return () => {
@@ -459,7 +467,6 @@ export default function JarvisVoice({ onSendMessage }: VoiceProps) {
       speakingRef.current = false;
       recognitionStartingRef.current = false;
       recognitionRunningRef.current = false;
-      manuallyStoppingRef.current = true;
       clearRestartTimer();
       clearTranscriptTimer();
       transcriptBufferRef.current = '';
@@ -471,9 +478,9 @@ export default function JarvisVoice({ onSendMessage }: VoiceProps) {
       }
 
       recognitionRef.current = null;
-      if ('speechSynthesis' in window) window.speechSynthesis.cancel();
+      player.cancel();
     };
-  }, [clearRestartTimer, clearTranscriptTimer]);
+  }, [clearRestartTimer, clearTranscriptTimer, player]);
 
   const status = isSpeaking
     ? 'Jarvis is speaking'
@@ -483,18 +490,65 @@ export default function JarvisVoice({ onSendMessage }: VoiceProps) {
         ? 'Listening...'
         : 'Voice is off';
 
+  const phase: WidgetPhase = isSpeaking || isAnnouncing
+    ? 'speaking'
+    : isProcessing || busy
+      ? 'processing'
+      : isActive
+        ? 'listening'
+        : 'off';
+  useEffect(() => onPhaseChange(phase), [onPhaseChange, phase]);
+
+  const widgetText = {
+    off: 'Mic button dabao aur boliye.',
+    listening: heard || 'Boliye, Sir...',
+    processing: [heard && `"${heard}"`, taskStatus].filter(Boolean).join(' · '),
+    speaking: saying || 'Jawab de raha hoon...',
+  }[phase];
+
+  // The browser opens the widget only during a click, so do it here
+  const toggleFromPage = () => {
+    if (isActive) {
+      stopJarvis();
+      widget.close();
+    } else {
+      void widget.open();
+      startJarvis();
+    }
+  };
+
   return (
-    <div className="relative flex flex-col items-center gap-1">
+    <div className="relative flex items-center gap-1">
+      <JarvisWidget
+        target={widget.target}
+        phase={phase}
+        text={widgetText}
+        error={error}
+        onToggle={isActive ? stopJarvis : startJarvis}
+      />
+
+      {isActive && !widget.target && (
+        <button
+          type="button"
+          onClick={() => void widget.open()}
+          className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-cyan-200/60 transition hover:bg-cyan-400/10"
+          aria-label="Show Jarvis widget"
+          title="Floating widget dikhao"
+        >
+          <PictureInPicture2 size={18} />
+        </button>
+      )}
+
       <button
         type="button"
-        onClick={isActive ? stopJarvis : startJarvis}
+        onClick={toggleFromPage}
         className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-white shadow-md transition ${
-          isActive ? 'bg-red-600 hover:bg-red-700' : 'bg-[#073d2e] hover:bg-[#0a5240]'
+          isActive ? 'bg-red-600 hover:bg-red-700' : 'bg-[#0e7490] hover:bg-[#155e75]'
         }`}
         aria-label={isActive ? 'Stop Jarvis voice' : 'Start Jarvis voice'}
         title={isActive ? 'Stop voice' : 'Start voice'}
       >
-        {isActive ? '■' : '🎙️'}
+        {isActive ? <Square size={15} fill="currentColor" /> : <Mic size={18} />}
       </button>
 
       <span className="sr-only" aria-live="polite">
@@ -504,7 +558,7 @@ export default function JarvisVoice({ onSendMessage }: VoiceProps) {
       {error && (
         <span
           role="alert"
-          className="absolute bottom-12 right-0 z-50 w-max max-w-xs rounded-lg bg-red-50 px-3 py-2 text-xs text-red-600 shadow"
+          className="absolute bottom-12 right-0 z-50 w-max max-w-xs rounded-lg bg-[#2a0d10] px-3 py-2 text-xs text-red-300 shadow"
         >
           {error}
         </span>

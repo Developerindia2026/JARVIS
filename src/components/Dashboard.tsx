@@ -1,4 +1,4 @@
-"use client";
+'use client';
 
 // ============================================================
 // 1. IMPORTS
@@ -13,34 +13,50 @@ import {
   type FormEvent,
   type KeyboardEvent,
   type ReactNode,
-} from "react";
-import { display } from "@/lib/fonts";
-import axios from "axios";
-import JarvisVoice from "./wakeJarvis";
-import FileUpload from "./fileUpload";
-import { getGreeting } from "@/lib/greeting";
+} from 'react';
+import { display } from '@/lib/fonts';
+import axios from 'axios';
+import JarvisVoice, { type VoiceHandle } from './wakeJarvis';
+import Scheduler from './Scheduler';
+import { ArrowUp, FileText, LogOut, Plus, UserRound } from 'lucide-react';
+import type { WidgetPhase } from './JarvisWidget';
+import HudCore from './hud/HudCore';
+import { LeftPanels, RightPanels, type LogEntry } from './hud/HudPanels';
+import ReportDialog from './hud/ReportDialog';
+import type { Report } from '@/lib/report';
+import type { ScheduleItem } from '@/lib/schedule/time';
+import FileUpload from './fileUpload';
+import { getGreeting } from '@/lib/greeting';
+import { askJarvis, type HistoryItem } from '@/lib/jarvisClient';
 // ============================================================
 // 2. STATIC DATA
 // ============================================================
 
-const PLAN = "Free plan";
+const PLAN = 'Free plan';
+
+const PHASE_LABEL: Record<WidgetPhase, string> = {
+  off: 'Online',
+  listening: 'Sun raha hoon',
+  processing: 'Kaam kar raha hoon',
+  speaking: 'Bol raha hoon',
+};
 
 const SUGGESTIONS = [
   {
-    title: "Explain a concept",
-    prompt: "Explain machine learning like I'm 10 years old.",
+    title: 'Aaj ki news',
+    prompt: 'Aaj ki India ki top headlines dikhao',
   },
   {
-    title: "Write code",
-    prompt: "Write a JavaScript function to reverse a string.",
+    title: 'Report banao',
+    prompt: 'React aur Vue ki comparison report banao',
   },
   {
-    title: "Plan my day",
-    prompt: "Help me plan a productive day with 3 tasks.",
+    title: 'Plan my day',
+    prompt: 'Help me plan a productive day with 3 tasks.',
   },
   {
-    title: "Get ideas",
-    prompt: "Give me 5 creative project ideas for a portfolio.",
+    title: 'Get ideas',
+    prompt: 'Give me 5 creative project ideas for a portfolio.',
   },
 ];
 
@@ -50,8 +66,9 @@ const SUGGESTIONS = [
 
 type Message = {
   id: string;
-  role: "user" | "assistant";
+  role: 'user' | 'assistant';
   text: string;
+  report?: Report;
 };
 
 // Render common Markdown patterns without adding another package.
@@ -61,24 +78,24 @@ function renderInline(text: string): ReactNode[] {
     .split(tokenPattern)
     .filter(Boolean)
     .map((part, index) => {
-      if (part.startsWith("**") && part.endsWith("**")) {
+      if (part.startsWith('**') && part.endsWith('**')) {
         return (
-          <strong key={index} className="font-semibold text-slate-900">
+          <strong key={index} className="font-semibold text-cyan-50">
             {part.slice(2, -2)}
           </strong>
         );
       }
-      if (part.startsWith("`") && part.endsWith("`")) {
+      if (part.startsWith('`') && part.endsWith('`')) {
         return (
           <code
             key={index}
-            className="rounded-md bg-slate-200/80 px-1.5 py-0.5 font-mono text-[0.88em] text-emerald-900"
+            className="rounded-md bg-cyan-400/10 px-1.5 py-0.5 font-mono text-[0.88em] text-cyan-300"
           >
             {part.slice(1, -1)}
           </code>
         );
       }
-      if (part.startsWith("*") && part.endsWith("*")) {
+      if (part.startsWith('*') && part.endsWith('*')) {
         return <em key={index}>{part.slice(1, -1)}</em>;
       }
       return <Fragment key={index}>{part}</Fragment>;
@@ -86,13 +103,13 @@ function renderInline(text: string): ReactNode[] {
 }
 
 function FormattedMessage({ text }: { text: string }) {
-  const lines = text.replace(/\r\n/g, "\n").split("\n");
+  const lines = text.replace(/\r\n/g, '\n').split('\n');
   const blocks: ReactNode[] = [];
   let paragraph: string[] = [];
   let list: string[] = [];
   let code: string[] = [];
   let inCode = false;
-  let codeLanguage = "";
+  let codeLanguage = '';
 
   const flushParagraph = () => {
     if (paragraph.length) {
@@ -104,7 +121,7 @@ function FormattedMessage({ text }: { text: string }) {
               {renderInline(line)}
             </Fragment>
           ))}
-        </p>,
+        </p>
       );
       paragraph = [];
     }
@@ -112,21 +129,18 @@ function FormattedMessage({ text }: { text: string }) {
   const flushList = () => {
     if (list.length) {
       blocks.push(
-        <ul
-          key={`ul-${blocks.length}`}
-          className="mb-3 list-disc space-y-1 pl-5 last:mb-0"
-        >
+        <ul key={`ul-${blocks.length}`} className="mb-3 list-disc space-y-1 pl-5 last:mb-0">
           {list.map((item, i) => (
             <li key={i}>{renderInline(item)}</li>
           ))}
-        </ul>,
+        </ul>
       );
       list = [];
     }
   };
 
   lines.forEach((line) => {
-    if (line.trim().startsWith("```")) {
+    if (line.trim().startsWith('```')) {
       if (!inCode) {
         flushParagraph();
         flushList();
@@ -136,20 +150,20 @@ function FormattedMessage({ text }: { text: string }) {
         blocks.push(
           <div
             key={`code-${blocks.length}`}
-            className="mb-3 min-w-0 overflow-hidden rounded-xl border border-slate-700/70 bg-[#0b1720] last:mb-0"
+            className="mb-3 min-w-0 overflow-hidden rounded-xl border border-cyan-400/20 bg-[#030b10] last:mb-0"
           >
             {codeLanguage && (
-              <div className="border-b border-white/10 px-3 py-1.5 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+              <div className="border-b border-white/10 px-3 py-1.5 text-[10px] font-semibold uppercase tracking-wider text-cyan-200/60">
                 {codeLanguage}
               </div>
             )}
-            <pre className="max-w-full overflow-x-auto p-3 text-[12px] leading-6 text-emerald-50 sm:p-4 sm:text-[13px]">
-              <code>{code.join("\n")}</code>
+            <pre className="max-w-full overflow-x-auto p-3 text-[12px] leading-6 text-cyan-50 sm:p-4 sm:text-[13px]">
+              <code>{code.join('\n')}</code>
             </pre>
-          </div>,
+          </div>
         );
         code = [];
-        codeLanguage = "";
+        codeLanguage = '';
         inCode = false;
       }
       return;
@@ -167,15 +181,14 @@ function FormattedMessage({ text }: { text: string }) {
     if (heading) {
       flushParagraph();
       flushList();
-      const Tag =
-        heading[1].length === 1 ? "h2" : heading[1].length === 2 ? "h3" : "h4";
+      const Tag = heading[1].length === 1 ? 'h2' : heading[1].length === 2 ? 'h3' : 'h4';
       blocks.push(
         <Tag
           key={`h-${blocks.length}`}
-          className="mb-2 mt-4 text-base font-bold text-slate-900 first:mt-0 sm:text-lg"
+          className="mb-2 mt-4 text-base font-bold text-cyan-50 first:mt-0 sm:text-lg"
         >
           {renderInline(heading[2])}
-        </Tag>,
+        </Tag>
       );
       return;
     }
@@ -191,100 +204,19 @@ function FormattedMessage({ text }: { text: string }) {
 
   if (inCode) {
     blocks.push(
-      <div
-        key={`code-${blocks.length}`}
-        className="mb-3 overflow-hidden rounded-xl bg-[#0b1720]"
-      >
-        <pre className="max-w-full overflow-x-auto p-3 text-[12px] leading-6 text-emerald-50 sm:p-4 sm:text-[13px]">
-          <code>{code.join("\n")}</code>
+      <div key={`code-${blocks.length}`} className="mb-3 overflow-hidden rounded-xl bg-[#030b10]">
+        <pre className="max-w-full overflow-x-auto p-3 text-[12px] leading-6 text-cyan-50 sm:p-4 sm:text-[13px]">
+          <code>{code.join('\n')}</code>
         </pre>
-      </div>,
+      </div>
     );
   }
   flushParagraph();
   flushList();
   return (
-    <div className="min-w-0 text-sm leading-7 text-slate-700 [overflow-wrap:anywhere] sm:text-[15px]">
+    <div className="min-w-0 text-sm leading-7 text-cyan-100 [overflow-wrap:anywhere] sm:text-[15px]">
       {blocks}
     </div>
-  );
-}
-
-function getAssistantText(data: unknown): string {
-  if (typeof data === "string" && data.trim()) return data.trim();
-
-  if (data && typeof data === "object") {
-    const value = data as Record<string, unknown>;
-
-    // Prefer fields that contain generated AI output.
-    // Check "message" last because it may only contain a status message.
-    const contentKeys = [
-      "text",
-      "answer",
-      "content",
-      "output",
-      "response",
-      "result",
-      "datas",
-      "data",
-      "message",
-    ];
-
-    for (const key of contentKeys) {
-      const candidate = value[key];
-
-      if (typeof candidate === "string" && candidate.trim()) {
-        const normalized = candidate.trim();
-
-        if (
-          key === "message" &&
-          /^(success(fully)?( done)?|ok|done|request successful)$/i.test(
-            normalized,
-          )
-        ) {
-          continue;
-        }
-
-        return normalized;
-      }
-
-      if (candidate && typeof candidate === "object") {
-        const nested = getAssistantText(candidate);
-        if (nested) return nested;
-      }
-    }
-  }
-
-  return "The API returned a response, but no AI text was found. Check the response structure in your browser console.";
-}
-
-// ============================================================
-// 4. STYLING CONSTANTS
-// ============================================================
-
-const GREEN_GRADIENT =
-  "bg-[radial-gradient(120%_120%_at_0%_0%,#22a77d_0%,#0b6a4f_50%,#05392b_100%)]";
-
-const AVATAR_GRADIENT =
-  "bg-[radial-gradient(circle_at_30%_30%,#34d399,#0b6a4f_55%,#05392b)]";
-
-// Animated Jarvis core: pure CSS, spins faster while busy.
-function JarvisCore({
-  className = "",
-  busy = false,
-}: {
-  className?: string;
-  busy?: boolean;
-}) {
-  return (
-    <span
-      aria-hidden="true"
-      className={`jv-core ${busy ? "jv-busy" : ""} ${className}`}
-    >
-      <i />
-      <i />
-      <i />
-    </span>
   );
 }
 
@@ -298,45 +230,34 @@ export default function Dashboard() {
   // ----------------------------------------------------------
 
   // INPUT: Text currently typed by the user.
-  const [input, setInput] = useState("");
+  const [input, setInput] = useState('');
 
   // USER: Name of the signed-in user, loaded from MongoDB via /api/greet.
-  const [userName, setUserName] = useState("");
+  const [userName, setUserName] = useState('');
   // GREETING: Based on the user's local time, so it is set in the browser.
-  const [greeting, setGreeting] = useState("Hello");
+  const [greeting, setGreeting] = useState('Hello');
 
   useEffect(() => {
     const controller = new AbortController();
 
     axios
-      .get<{ data?: string }>("/api/greet", { signal: controller.signal })
+      .get<{ data?: string }>('/api/greet', { signal: controller.signal })
       .then((response) => {
         setGreeting(getGreeting());
-        setUserName(response.data.data ?? "");
+        setUserName(response.data.data ?? '');
       })
       .catch((error) => {
         if (axios.isCancel(error)) return;
         setGreeting(getGreeting());
         // Token missing, expired or user deleted: go back to login
         if (axios.isAxiosError(error) && [401, 404].includes(error.response?.status ?? 0)) {
-          window.location.replace("/auth/login");
+          window.location.replace('/auth/login');
           return;
         }
-        console.error("[greet] could not load the user name:", error);
+        console.error('[greet] could not load the user name:', error);
       });
 
     return () => controller.abort();
-  }, []);
-
-  // THEME: Remember the user's selected theme between visits.
-  const [isDark, setIsDark] = useState(false);
-
-  useEffect(() => {
-    // Read the saved theme after hydration (localStorage does not exist on the server)
-    const frame = window.requestAnimationFrame(() => {
-      setIsDark(window.localStorage.getItem("jarvis-theme") === "dark");
-    });
-    return () => window.cancelAnimationFrame(frame);
   }, []);
 
   // CHAT OUTPUT: Stores both user and assistant messages.
@@ -344,6 +265,17 @@ export default function Dashboard() {
 
   // STATUS: True while Jarvis is preparing a response.
   const [isTyping, setIsTyping] = useState(false);
+  const [status, setStatus] = useState('Thinking');
+
+  // HUD: reactor state, side panels and the report popup
+  const [phase, setPhase] = useState<WidgetPhase>('off');
+  const [schedules, setSchedules] = useState<ScheduleItem[]>([]);
+  const [log, setLog] = useState<LogEntry[]>([]);
+  const [openReport, setOpenReport] = useState<Report | null>(null);
+  const addLog = useCallback((text: string) => {
+    const time = new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', hour12: false });
+    setLog((previous) => [{ id: crypto.randomUUID(), time, text }, ...previous].slice(0, 14));
+  }, []);
 
   //file upload
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
@@ -361,6 +293,12 @@ export default function Dashboard() {
   // Lets "New chat" discard a reply that is still on its way.
   const chatIdRef = useRef(0);
 
+  // Conversation sent with every request, so Jarvis remembers what was said.
+  const historyRef = useRef<HistoryItem[]>([]);
+
+  // The running request, so "New chat" can stop it.
+  const requestRef = useRef<AbortController | null>(null);
+
   // ----------------------------------------------------------
   // 5.3 DERIVED VALUES
   // ----------------------------------------------------------
@@ -369,8 +307,7 @@ export default function Dashboard() {
   const isEmpty = messages.length === 0;
 
   // Enable send button only when input has text and Jarvis is idle.
-  const canSend =
-    (input.trim().length > 0 || selectedFile !== null) && !isTyping;
+  const canSend = (input.trim().length > 0 || selectedFile !== null) && !isTyping;
 
   // ----------------------------------------------------------
   // 5.4 AUTO SCROLL
@@ -379,8 +316,8 @@ export default function Dashboard() {
   useEffect(() => {
     if (messages.length === 0) return;
     bottomRef.current?.scrollIntoView({
-      behavior: "smooth",
-      block: "end",
+      behavior: 'smooth',
+      block: 'end',
     });
   }, [messages, isTyping]);
 
@@ -393,7 +330,12 @@ export default function Dashboard() {
   // ----------------------------------------------------------
 
   const sendMessage = useCallback(
-    async (text: string, attachment?: File | null): Promise<string | null> => {
+    async (
+      text: string,
+      attachment?: File | null,
+      // Set by the voice component: called with each piece of the reply
+      onVoiceText?: (text: string) => void
+    ): Promise<string | null> => {
       const messageText = text.trim();
 
       if ((!messageText && !attachment) || isTypingRef.current) {
@@ -402,19 +344,36 @@ export default function Dashboard() {
 
       isTypingRef.current = true;
       const chatId = chatIdRef.current;
+      const controller = new AbortController();
+      requestRef.current = controller;
+      const question = messageText || 'Analyse the uploaded document.';
+      const replyId = crypto.randomUUID();
+      let reply = '';
+      let report: Report | undefined;
+
+      // Adds the reply bubble on the first piece, then keeps updating it
+      const showReply = (replyText: string) =>
+        setMessages((previous) =>
+          previous.some((message) => message.id === replyId)
+            ? previous.map((message) =>
+                message.id === replyId ? { ...message, text: replyText, report } : message
+              )
+            : [...previous, { id: replyId, role: 'assistant', text: replyText, report }]
+        );
 
       setMessages((previous) => [
         ...previous,
         {
           id: crypto.randomUUID(),
-          role: "user",
+          role: 'user',
           text: attachment
-            ? `${messageText || "Please analyse this document"}\n\n📎 ${attachment.name}`
+            ? `${messageText || 'Please analyse this document'}\n\n📎 ${attachment.name}`
             : messageText,
         },
       ]);
 
-      setInput("");
+      setInput('');
+      setStatus('Thinking');
       setIsTyping(true);
 
       try {
@@ -423,46 +382,66 @@ export default function Dashboard() {
         // Upload document first
         if (attachment) {
           const formData = new FormData();
-          formData.append("file", attachment);
+          formData.append('file', attachment);
+          setStatus('Uploading document');
 
-          const uploadResponse = await axios.post("/api/rag/upload", formData);
+          const uploadResponse = await axios.post('/api/rag/upload', formData, {
+            signal: controller.signal,
+          });
 
           documentId = uploadResponse.data.documentId;
         }
 
-        // Send question to existing JARVIS API
-        const response = await axios.post("/api/integrationLLM", {
-          message: messageText || "Analyse the uploaded document.",
+        await askJarvis({
+          message: question,
+          history: historyRef.current,
           documentId,
+          voice: Boolean(onVoiceText),
+          signal: controller.signal,
+          onStatus: (value) => {
+            if (chatId !== chatIdRef.current) return;
+            setStatus(value);
+            addLog(value);
+          },
+          onReport: (value) => {
+            if (chatId !== chatIdRef.current) return;
+            report = value;
+            showReply(reply);
+            setOpenReport(value);
+          },
+          onText: (piece) => {
+            if (chatId !== chatIdRef.current) return;
+            reply += piece;
+            showReply(reply);
+            onVoiceText?.(piece);
+          },
         });
 
-        const assistantMessage = {
-          id: crypto.randomUUID(),
-          role: "assistant" as const,
-          text: getAssistantText(response.data),
-        };
-
         if (chatId !== chatIdRef.current) return null;
-        setMessages((previous) => [...previous, assistantMessage]);
-        setSelectedFile(null);
+        addLog('Jawab taiyaar');
+        historyRef.current = [
+          ...historyRef.current,
+          { role: 'user' as const, text: question },
+          { role: 'assistant' as const, text: reply },
+        ].slice(-12);
+        if (attachment) setSelectedFile(null);
 
-        return assistantMessage.text;
+        return reply;
       } catch (error) {
-        console.error("JARVIS API error:", error);
+        // "New chat" cancels the running request on purpose
         if (chatId !== chatIdRef.current) return null;
+        console.error('JARVIS API error:', error);
 
         const errorMessage = axios.isAxiosError(error)
           ? error.response?.data?.message || error.message
-          : "Something went wrong.";
+          : error instanceof Error
+            ? error.message
+            : 'Something went wrong.';
 
-        setMessages((previous) => [
-          ...previous,
-          {
-            id: crypto.randomUUID(),
-            role: "assistant",
-            text: `Sorry, I couldn't process your request.\n\nError: ${errorMessage}`,
-          },
-        ]);
+        // Keep the part that already arrived
+        showReply(
+          `${reply ? `${reply}\n\n` : ''}Sorry, I couldn't process your request.\n\nError: ${errorMessage}`
+        );
 
         return null;
       } finally {
@@ -472,8 +451,37 @@ export default function Dashboard() {
         }
       }
     },
-    [],
+    [addLog]
   );
+
+  // Voice commands use the same chat, without the attached file.
+  const sendVoiceMessage = useCallback(
+    (text: string, onText: (text: string) => void) => sendMessage(text, null, onText),
+    [sendMessage]
+  );
+
+  // Reminders and scheduled tasks (see Scheduler)
+  const voiceRef = useRef<VoiceHandle>(null);
+  const announce = useCallback((text: string) => voiceRef.current?.announce(text) ?? false, []);
+
+  // A task that is due waits here until the running request is finished
+  const [dueCommands, setDueCommands] = useState<string[]>([]);
+  const queueCommand = useCallback(
+    (command: string) => setDueCommands((previous) => [...previous, command]),
+    []
+  );
+  const nextCommand = dueCommands[0];
+  useEffect(() => {
+    if (!nextCommand || isTyping) return;
+    // The timer is cancelled when React runs this effect twice
+    const timer = setTimeout(() => {
+      setDueCommands((previous) => previous.slice(1));
+      void sendMessage(nextCommand).then((reply) => {
+        if (reply) announce(reply);
+      });
+    }, 0);
+    return () => clearTimeout(timer);
+  }, [announce, isTyping, nextCommand, sendMessage]);
 
   // ----------------------------------------------------------
   // 6.2 FORM SUBMISSION
@@ -489,7 +497,7 @@ export default function Dashboard() {
   // ----------------------------------------------------------
 
   function handleKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
-    if (event.key === "Enter" && !event.shiftKey) {
+    if (event.key === 'Enter' && !event.shiftKey) {
       event.preventDefault();
 
       // Submit the form using Enter
@@ -504,10 +512,13 @@ export default function Dashboard() {
   function startNewChat() {
     // Reset all chat-related states.
     chatIdRef.current += 1;
+    requestRef.current?.abort();
+    historyRef.current = [];
     isTypingRef.current = false;
     setSelectedFile(null);
     setMessages([]);
-    setInput("");
+    setOpenReport(null);
+    setInput('');
     setIsTyping(false);
   }
 
@@ -528,367 +539,138 @@ export default function Dashboard() {
   // ==========================================================
 
   return (
-    <div
-      className={`${display.variable} ${isDark ? "jarvis-dark" : ""} relative flex h-[100dvh] min-h-0 overflow-hidden bg-[#03100b] lg:p-4`}
-    >
-      {/* =====================================================
-          7.1 BACKGROUND
-      ====================================================== */}
-
-      <div className="pointer-events-none absolute inset-0 hidden lg:block">
-        <div className="jv-aurora -left-[20vmax] -top-[30vmax]" />
-        <div className="jv-aurora jv-aurora-2 -bottom-[30vmax] -right-[20vmax]" />
-      </div>
-
-      {/* =====================================================
-          7.2 MAIN CONTAINER
-      ====================================================== */}
-
-      <main className="relative flex min-w-0 flex-1 jv-fade flex-col overflow-hidden bg-white lg:rounded-[28px] lg:shadow-2xl lg:shadow-black/50">
-        {/* Soft green background glow */}
-        <div className="pointer-events-none absolute inset-x-0 top-0 h-72 bg-[radial-gradient(ellipse_at_top,rgba(16,185,129,0.08),transparent_70%)]" />
-
-        {/* =================================================
-            7.3 HEADER
-        ================================================== */}
-
-        <header className="relative z-20 flex items-center justify-between gap-3 border-b border-slate-100 px-3 py-2.5 sm:px-6 sm:py-3">
-          {/* Logo and Online status */}
-
-          <div className="flex min-w-0 items-center gap-2.5">
-            <span
-              className={`relative flex h-8 w-8 shrink-0 items-center justify-center rounded-lg shadow-sm ${GREEN_GRADIENT}`}
-            >
-              <span className="absolute h-2.5 w-2.5 animate-pulse-ring rounded-full bg-white" />
-              <span className="relative h-2.5 w-2.5 rounded-full bg-white shadow-[0_0_10px_2px_rgba(255,255,255,0.8)]" />
-            </span>
-
-            <h2 className="font-[family-name:var(--font-display)] text-base font-bold text-slate-900 sm:text-lg">
-              Jarvis
-            </h2>
-
-            <span className="hidden items-center gap-1.5 rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-700 ring-1 ring-emerald-600/15 min-[400px]:flex">
-              <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 shadow-[0_0_6px_1px_rgba(16,185,129,0.7)]" />
-              Online
-            </span>
+    <div className={`${display.variable} hud relative flex h-dvh min-h-0 flex-col overflow-hidden text-cyan-50`}>
+      {/* HEADER */}
+      <header className="relative z-20 flex shrink-0 items-center justify-between gap-3 border-b border-cyan-400/20 px-3 py-2 sm:px-5">
+        <div className="flex min-w-0 items-center gap-2.5">
+          <HudCore phase={phase} className="w-9 shrink-0" />
+          <div className="min-w-0">
+            <p className="font-[family-name:var(--font-display)] text-base font-bold leading-tight tracking-[0.18em]">JARVIS</p>
+            <p role="status" className="truncate font-mono text-[11px] text-cyan-300">
+              {isTyping ? status : PHASE_LABEL[phase]}
+            </p>
           </div>
+        </div>
 
-          {/* Header actions */}
+        <div className="flex shrink-0 items-center gap-1.5 sm:gap-2.5">
+          <button type="button" onClick={startNewChat} aria-label="New chat" title="New chat" className="hud-icon-button">
+            <Plus size={18} />
+          </button>
+          <Scheduler onItemsChange={setSchedules} onAnnounce={announce} onCommand={queueCommand} />
 
-          <div className="flex shrink-0 items-center gap-1.5 sm:gap-3">
-            {/* New Chat Button */}
-
-            <button
-              type="button"
-              onClick={startNewChat}
-              aria-label="New chat"
-              className="group flex h-9 items-center justify-center gap-2 rounded-full bg-[#073d2e] px-2.5 text-sm font-semibold text-white shadow-md shadow-emerald-950/15 transition duration-300 hover:-translate-y-0.5 hover:bg-[#0b6a4f] hover:shadow-lg sm:px-4"
+          <details className="group relative">
+            <summary
+              aria-label="Account"
+              className="hud-icon-button cursor-pointer list-none font-mono text-sm font-bold [&::-webkit-details-marker]:hidden"
             >
-              <svg
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2.2"
-                className="h-4 w-4 transition-transform duration-300 group-hover:rotate-90"
+              {userName.charAt(0).toUpperCase() || <UserRound size={17} />}
+            </summary>
+            <div className="hud-frame absolute right-0 z-50 mt-2 w-56 p-3">
+              <p className="truncate text-sm font-semibold">{userName}</p>
+              <p className="text-xs text-cyan-200/60">{PLAN}</p>
+              <button
+                type="button"
+                onClick={handleLogout}
+                className="mt-3 flex w-full items-center gap-2 border border-cyan-400/20 px-3 py-2 text-sm transition hover:border-red-400/50 hover:text-red-300"
               >
-                <path d="M12 5v14M5 12h14" strokeLinecap="round" />
-              </svg>
+                <LogOut size={15} /> Log out
+              </button>
+            </div>
+          </details>
+        </div>
+      </header>
 
-              <span className="hidden sm:inline">New chat</span>
-            </button>
+      <div className="relative z-10 h-0.5 shrink-0 overflow-hidden">{isTyping && <div className="hud-scan" />}</div>
 
-            {/* Theme Toggle */}
-            <button
-              type="button"
-              onClick={() => {
-                setIsDark((current) => {
-                  const nextTheme = !current;
-                  window.localStorage.setItem(
-                    "jarvis-theme",
-                    nextTheme ? "dark" : "light",
-                  );
-                  return nextTheme;
-                });
-              }}
-              aria-label={
-                isDark ? "Switch to light theme" : "Switch to dark theme"
-              }
-              aria-pressed={isDark}
-              title={isDark ? "Switch to light theme" : "Switch to dark theme"}
-              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-emerald-600/20 bg-emerald-50 text-emerald-800 shadow-sm transition duration-200 hover:-translate-y-0.5 hover:bg-emerald-100 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 focus-visible:ring-offset-2"
-            >
-              {isDark ? (
-                <svg
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="1.9"
-                  className="h-[18px] w-[18px]"
-                >
-                  <circle cx="12" cy="12" r="4" />
-                  <path
-                    d="M12 2v2m0 16v2M4.93 4.93l1.42 1.42m11.3 11.3 1.42 1.42M2 12h2m16 0h2M4.93 19.07l1.42-1.42m11.3-11.3 1.42-1.42"
-                    strokeLinecap="round"
-                  />
-                </svg>
+      <div className="relative z-10 flex min-h-0 flex-1">
+        <aside className="hidden w-64 shrink-0 flex-col gap-3 overflow-y-auto p-4 pr-0 xl:flex">
+          <LeftPanels />
+        </aside>
+
+        <main className="relative flex min-w-0 flex-1 flex-col">
+          {/* The reactor stays behind the conversation */}
+          {!isEmpty && (
+            <div className="pointer-events-none absolute inset-0 flex items-center justify-center overflow-hidden opacity-15">
+              <HudCore phase={phase} className="w-[min(70vh,90%)]" />
+            </div>
+          )}
+
+          <div className="relative min-h-0 flex-1 overflow-y-auto overscroll-contain">
+            <div className="mx-auto flex min-h-full w-full max-w-3xl flex-col px-3 py-4 sm:px-6 sm:py-6">
+              {isEmpty ? (
+                <div className="flex flex-1 flex-col items-center justify-center gap-5 sm:gap-7">
+                  <HudCore phase={phase} className="w-[min(38dvh,72vw)] [@media(max-height:480px)]:hidden" />
+
+                  <div className="jv-in text-center">
+                    <h1 className="break-words font-[family-name:var(--font-display)] text-2xl font-bold sm:text-4xl">
+                      {greeting}
+                      {userName ? ', ' : ''}
+                      <span className="text-cyan-300">{userName}</span>
+                    </h1>
+                    <p className="mt-2 text-sm text-cyan-200/60">Mic dabaiye aur boliye, ya neeche likhiye.</p>
+                  </div>
+
+                  <div className="grid w-full grid-cols-1 gap-2 min-[420px]:grid-cols-2 lg:grid-cols-4 xl:grid-cols-2 2xl:grid-cols-4">
+                    {SUGGESTIONS.map((suggestion, index) => (
+                      <button
+                        key={suggestion.title}
+                        type="button"
+                        onClick={() => sendMessage(suggestion.prompt)}
+                        style={{ animationDelay: `${150 + index * 70}ms` }}
+                        className="jv-in border border-cyan-400/20 border-l-2 border-l-cyan-400 bg-cyan-400/5 p-3 text-left transition hover:bg-cyan-400/15"
+                      >
+                        <span className="block text-sm font-semibold">{suggestion.title}</span>
+                        <span className="mt-0.5 line-clamp-2 block text-xs text-cyan-200/60">{suggestion.prompt}</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
               ) : (
-                <svg
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="1.9"
-                  className="h-[18px] w-[18px]"
-                >
-                  <path
-                    d="M20.5 14.2A8.5 8.5 0 0 1 9.8 3.5 8.6 8.6 0 1 0 20.5 14.2Z"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                  />
-                </svg>
-              )}
-            </button>
-
-            <span className="hidden h-6 w-px bg-slate-200 sm:block" />
-
-            {/* Profile Dropdown */}
-
-            <details className="group relative">
-              <summary className="flex cursor-pointer list-none items-center gap-2 rounded-full p-1 transition duration-200 hover:bg-slate-100 group-open:bg-slate-100 group-open:ring-1 group-open:ring-slate-200 sm:pr-3 [&::-webkit-details-marker]:hidden">
-                <span
-                  className={`flex h-8 w-8 items-center justify-center rounded-full text-sm font-bold text-white shadow-sm ring-2 ring-white ${GREEN_GRADIENT}`}
-                >
-                  {userName.charAt(0).toUpperCase()}
-                </span>
-
-                <span className="hidden max-w-32 truncate text-sm font-semibold text-slate-800 sm:block">
-                  {userName}
-                </span>
-
-                <svg
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="2"
-                  className="hidden h-4 w-4 text-slate-400 transition-transform duration-200 group-open:rotate-180 sm:block"
-                >
-                  <path
-                    d="M6 9l6 6 6-6"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                  />
-                </svg>
-              </summary>
-
-              {/* Dropdown Content */}
-
-              <div className="absolute right-0 z-50 mt-2 hidden w-[min(16rem,calc(100vw-1.5rem))] overflow-hidden rounded-2xl bg-white shadow-xl shadow-emerald-950/10 ring-1 ring-slate-200 group-open:block">
-                {/* User Information */}
-
-                <div
-                  className={`relative overflow-hidden px-4 py-4 text-white ${GREEN_GRADIENT}`}
-                >
-                  <div className="pointer-events-none absolute inset-0 bg-[linear-gradient(rgba(255,255,255,0.06)_1px,transparent_1px),linear-gradient(90deg,rgba(255,255,255,0.06)_1px,transparent_1px)] bg-[size:24px_24px]" />
-
-                  <div className="relative flex items-center gap-3">
-                    <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-white text-base font-bold text-[#073d2e]">
-                      {userName.charAt(0).toUpperCase()}
-                    </span>
-
-                    <div className="min-w-0">
-                      <p className="truncate text-sm font-semibold">
-                        {userName}
-                      </p>
-
-                      <p className="text-xs text-emerald-50/70">{PLAN}</p>
-                    </div>
-                  </div>
-                </div>
-
-                {/* Logout Placeholder: Connect your authentication logout function here. */}
-
-                <div className="p-1.5">
-                  <button
-                    type="button"
-                    className="group/logout flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-left text-sm font-medium text-slate-700 transition hover:bg-red-50 hover:text-red-600"
-                    onClick={handleLogout}
-                  >
-                    <svg
-                      viewBox="0 0 24 24"
-                      fill="none"
-                      stroke="currentColor"
-                      strokeWidth="2"
-                      className="h-4 w-4 transition-transform duration-200 group-hover/logout:translate-x-0.5"
-                    >
-                      <path
-                        d="M15 4h3a2 2 0 012 2v12a2 2 0 01-2 2h-3M10 17l5-5-5-5M15 12H4"
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                      />
-                    </svg>
-                    Log out
-                  </button>
-                </div>
-              </div>
-            </details>
-          </div>
-        </header>
-
-        <div className="relative z-10 h-0.5 shrink-0 overflow-hidden">
-          {isTyping && <div className="jv-scan" />}
-        </div>
-
-        {/* =================================================
-            7.4 CHAT AREA
-        ================================================== */}
-
-        <div className="relative z-10 min-h-0 flex-1 overflow-y-auto overscroll-contain">
-          <div className="mx-auto flex min-h-full w-full max-w-3xl flex-col px-3 py-5 sm:px-6 sm:py-8 xl:max-w-4xl 2xl:max-w-5xl">
-            {/* Empty Chat: Greeting + Suggestions */}
-
-            {isEmpty ? (
-              <div className="flex flex-1 flex-col items-center justify-center gap-7 py-6 sm:gap-10">
-                {/* Greeting */}
-
-                <div className="jv-in text-center">
-                  <JarvisCore className="jv-hero mx-auto mb-6" />
-
-                  <h1 className="font-[family-name:var(--font-display)] break-words text-2xl font-bold tracking-tight text-slate-900 sm:text-4xl lg:text-5xl">
-                    {greeting}{userName ? "," : ""}{" "}
-                    <span className="jv-shimmer bg-[linear-gradient(90deg,#0b6a4f,#22a77d,#0d9488,#0b6a4f)] bg-[length:200%_auto] bg-clip-text text-transparent">
-                      {userName}
-                    </span>
-                  </h1>
-
-                  <p className="mt-3 text-sm text-slate-500 sm:text-base">
-                    How can I help you today?
-                  </p>
-                </div>
-
-                {/* Suggestion Cards */}
-
-                <div className="grid w-full grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
-                  {SUGGESTIONS.map((suggestion, index) => (
-                    <button
-                      key={suggestion.title}
-                      type="button"
-                      onClick={() => sendMessage(suggestion.prompt)}
-                      style={{ animationDelay: `${200 + index * 80}ms` }}
-                      className="jv-in jv-card group flex items-start gap-3 xl:flex-col rounded-2xl bg-slate-50 p-4 text-left ring-1 ring-slate-200/70 transition duration-300 hover:-translate-y-0.5 hover:bg-white hover:shadow-lg hover:shadow-emerald-900/5 hover:ring-emerald-600/30"
-                    >
-                      {/* Suggestion Icon */}
-
-                      <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#073d2e] text-white transition-transform duration-300 group-hover:rotate-45 group-hover:scale-110">
-                        <svg
-                          viewBox="0 0 24 24"
-                          fill="none"
-                          stroke="currentColor"
-                          strokeWidth="2"
-                          className="h-4 w-4"
-                        >
-                          <path
-                            d="M7 17L17 7M8 7h9v9"
-                            strokeLinecap="round"
-                            strokeLinejoin="round"
-                          />
-                        </svg>
-                      </span>
-
-                      {/* Suggestion Text */}
-
-                      <span className="min-w-0">
-                        <span className="block text-sm font-semibold text-slate-900">
-                          {suggestion.title}
-                        </span>
-
-                        <span className="mt-0.5 line-clamp-2 block text-xs text-slate-500">
-                          {suggestion.prompt}
-                        </span>
-                      </span>
-                    </button>
-                  ))}
-                </div>
-              </div>
-            ) : (
-              /* =================================================
-                 CHAT MESSAGES: INPUT + OUTPUT
-              ================================================== */
-
-              <div className="space-y-5 sm:space-y-6">
-                {messages.map((message) =>
-                  message.role === "user" ? (
-                    // INPUT: User message (right side).
-
-                    <div
-                      key={message.id}
-                      className="jv-in jv-from-right flex justify-end"
-                    >
-                      <p className="max-w-[88%] min-w-0 rounded-2xl rounded-br-md bg-[#073d2e] px-4 py-2.5 text-sm leading-relaxed [overflow-wrap:anywhere] whitespace-pre-wrap text-white shadow-md shadow-emerald-950/15 sm:max-w-[78%] sm:text-base">
-                        {message.text}
-                      </p>
-                    </div>
-                  ) : (
-                    // OUTPUT: Jarvis response (left side).
-
-                    <div
-                      key={message.id}
-                      className="jv-in jv-from-left flex items-start gap-2.5 sm:gap-3"
-                    >
-                      <JarvisCore className="mt-0.5 h-8 w-8 sm:h-9 sm:w-9" />
-
-                      <div className="min-w-0 max-w-[calc(100%-2.75rem)] rounded-2xl rounded-tl-md bg-slate-50 px-4 py-3 ring-1 ring-slate-200/80 shadow-sm sm:max-w-[82%] sm:px-5 sm:py-4">
-                        <FormattedMessage text={message.text} />
+                <div className="space-y-5">
+                  {messages.map((message) =>
+                    message.role === 'user' ? (
+                      <div key={message.id} className="jv-in flex justify-end">
+                        <p className="min-w-0 max-w-[88%] whitespace-pre-wrap bg-cyan-700 px-4 py-2.5 text-sm leading-relaxed text-white [overflow-wrap:anywhere] sm:max-w-[78%] sm:text-base">
+                          {message.text}
+                        </p>
                       </div>
+                    ) : (
+                      <div key={message.id} className="jv-in min-w-0 border-l-2 border-cyan-400 bg-[#04131a]/90 px-4 py-3 sm:max-w-[88%] sm:px-5 sm:py-4">
+                        {message.text && <FormattedMessage text={message.text} />}
+                        {message.report && (
+                          <button
+                            type="button"
+                            onClick={() => setOpenReport(message.report ?? null)}
+                            className="mt-3 flex max-w-full items-center gap-2 border border-cyan-400/40 px-3 py-2 text-left text-sm text-cyan-300 transition hover:bg-cyan-400/15"
+                          >
+                            <FileText size={16} className="shrink-0" />
+                            <span className="truncate">{message.report.title}</span>
+                          </button>
+                        )}
+                      </div>
+                    )
+                  )}
+
+                  {isTyping && (
+                    <div className="jv-in flex items-center gap-3">
+                      <HudCore phase="processing" className="w-12 shrink-0" />
+                      <span className="hud-callout">{status}</span>
                     </div>
-                  ),
-                )}
+                  )}
+                </div>
+              )}
 
-                {/* Jarvis Typing Animation */}
-
-                {isTyping && (
-                  <div role="status" className="jv-in flex items-center gap-3">
-                    <JarvisCore busy className="h-9 w-9" />
-                    <div className="flex h-10 items-center gap-1 rounded-2xl bg-slate-100 px-4">
-                      {[0, 1, 2, 3, 4].map((bar) => (
-                        <span
-                          key={bar}
-                          style={{ animationDelay: `${bar * 110}ms` }}
-                          className="jv-bar"
-                        />
-                      ))}
-                      <span className="ml-2 text-xs text-slate-500">
-                        Thinking
-                      </span>
-                    </div>
-                  </div>
-                )}
-              </div>
-            )}
-
-            {/* Auto Scroll Target */}
-
-            <div ref={bottomRef} />
+              <div ref={bottomRef} />
+            </div>
           </div>
-        </div>
 
-        {/* =================================================
-            7.5 MESSAGE INPUT
-        ================================================== */}
-
-        <div className="relative z-10 shrink-0 px-3 pt-2 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-6 sm:pb-5">
+          {/* INPUT */}
           <form
             onSubmit={handleSubmit}
-            className="mx-auto w-full max-w-3xl xl:max-w-4xl 2xl:max-w-5xl"
+            className="relative mx-auto w-full max-w-3xl shrink-0 px-3 pt-2 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-6 sm:pb-4"
           >
-            <div className="relative flex w-full min-w-0 items-end gap-1.5 rounded-2xl border border-transparent bg-slate-100 p-2 pl-2 transition duration-300 hover:bg-slate-200/60 focus-within:border-emerald-600 focus-within:bg-white focus-within:shadow-[0_0_0_4px_rgba(5,150,105,0.12)] sm:gap-2 sm:pl-4">
-              {/* FILE UPLOAD */}
-              <div className="relative shrink-0">
-                <FileUpload
-                  file={selectedFile}
-                  onFileChange={setSelectedFile}
-                />
-              </div>
-
-              {/* USER INPUT */}
+            <div className="flex w-full min-w-0 items-end gap-1.5 border border-cyan-400/30 bg-[#04131a] p-2 transition focus-within:border-cyan-400 sm:gap-2">
+              <FileUpload file={selectedFile} onFileChange={setSelectedFile} />
               <textarea
                 value={input}
                 onChange={(event) => setInput(event.target.value)}
@@ -896,44 +678,34 @@ export default function Dashboard() {
                 rows={1}
                 placeholder="Ask Jarvis anything..."
                 aria-label="Message Jarvis"
-                className="field-sizing-content max-h-40 min-h-6 min-w-0 flex-1 resize-none bg-transparent py-2 text-sm text-slate-900 outline-none placeholder:text-slate-400 sm:text-base"
+                className="field-sizing-content max-h-40 min-h-6 min-w-0 flex-1 resize-none bg-transparent py-2 text-base outline-none placeholder:text-cyan-200/50"
               />
-
-              {/* SEND BUTTON */}
               <button
                 type="submit"
                 disabled={!canSend}
                 aria-label="Send message"
-                className="jv-send flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#073d2e] text-white shadow-lg shadow-emerald-900/25 transition duration-200 hover:-translate-y-0.5 hover:bg-[#0a5240] disabled:cursor-not-allowed disabled:bg-slate-300 disabled:shadow-none disabled:hover:translate-y-0"
+                className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-cyan-400 text-[#02141b] transition hover:bg-cyan-300 disabled:cursor-not-allowed disabled:bg-cyan-400/15 disabled:text-cyan-200/50"
               >
-                <svg
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="2.2"
-                  className="h-4 w-4"
-                >
-                  <path
-                    d="M7 17L17 7M8 7h9v9"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                  />
-                </svg>
+                <ArrowUp size={18} />
               </button>
-
-              {/* VOICE BUTTON */}
-              <div className="shrink-0">
-                <JarvisVoice onSendMessage={sendMessage} />
-              </div>
+              <JarvisVoice
+                ref={voiceRef}
+                busy={isTyping}
+                taskStatus={status}
+                onPhaseChange={setPhase}
+                onSendMessage={sendVoiceMessage}
+              />
             </div>
-
-            {/* DISCLAIMER */}
-            <p className="mt-2 text-center text-[11px] text-slate-400">
-              Jarvis can make mistakes. Check important info.
-            </p>
+            <p className="mt-1.5 text-center text-[11px] text-cyan-200/60">Jarvis can make mistakes. Check important info.</p>
           </form>
-        </div>
-      </main>
-</div>
+        </main>
+
+        <aside className="hidden w-72 shrink-0 flex-col gap-3 overflow-hidden p-4 pl-0 xl:flex">
+          <RightPanels schedules={schedules} log={log} />
+        </aside>
+      </div>
+
+      {openReport && <ReportDialog report={openReport} onClose={() => setOpenReport(null)} />}
+    </div>
   );
 }

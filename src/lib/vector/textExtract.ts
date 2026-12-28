@@ -9,17 +9,17 @@ import { mkdtemp, writeFile, rm } from "fs/promises";
 import { tmpdir } from "os";
 import path from "path";
 
+export const SUPPORTED_EXTENSIONS = ["pdf", "docx", "csv", "pptx", "txt"];
+
 export async function loadDocument(file: File): Promise<Document[]> {
   const extension = file.name.split(".").pop()?.toLowerCase();
 
-  const supportedExtensions = ["pdf", "docx", "csv", "pptx", "txt"];
-
-  if (!extension || !supportedExtensions.includes(extension)) {
+  if (!extension || !SUPPORTED_EXTENSIONS.includes(extension)) {
     throw new Error("Unsupported file format");
   }
 
   const tempDir = await mkdtemp(path.join(tmpdir(), "rag-"));
-  const filePath = path.join(tempDir, file.name);
+  const filePath = path.join(tempDir, `upload.${extension}`);
 
   try {
     const buffer = Buffer.from(await file.arrayBuffer());

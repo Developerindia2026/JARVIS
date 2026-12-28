@@ -1,45 +1,28 @@
 import { NextResponse } from "next/server";
-import { cookies } from "next/headers";
-import jwt, { JwtPayload } from "jsonwebtoken";
+import { getSession } from "@/lib/session";
 import ConnectDB from "@/lib/database";
 import Document from "@/models/document";
 import chunkData from "@/models/chunkData";
-import { loadDocument } from "@/lib/vector/textExtract";
+import { loadDocument, SUPPORTED_EXTENSIONS } from "@/lib/vector/textExtract";
 import { ChunkSplitter } from "@/lib/vector/chunkSplitter";
 import { EmbeddingDocument } from "@/lib/vector/embedding";
+
+const MAX_FILE_BYTES = 20 * 1024 * 1024;
 
 export async function POST(request: Request) {
   let documentId: string | null = null;
 
   try {
-    await ConnectDB();
+    const session = await getSession();
 
-    const cookieStore = await cookies();
-
-    const token = await cookieStore.get("token")?.value;
-
-    if (!token) {
+    if (!session) {
       return NextResponse.json(
-        { success: false, message: "Unauthorized" },
+        { success: false, message: "Please login first" },
         { status: 401 },
       );
     }
 
-    const decoded = jwt.verify(
-      token,
-      process.env.JWTKEY!,
-    ) as unknown as JwtPayload & {
-      id: string;
-    };
-
-    if (!decoded.id || typeof decoded.id !== "string") {
-      return NextResponse.json(
-        { message: "Invalid token payload" },
-        { status: 401 },
-      );
-    }
-
-    const userId = decoded.id;
+    const userId = session.id;
     //recived uploaded file
 
     const formData = await request.formData();
@@ -54,6 +37,22 @@ export async function POST(request: Request) {
     }
 
     const extension = file.name.split(".").pop()?.toLowerCase();
+
+    if (!extension || !SUPPORTED_EXTENSIONS.includes(extension)) {
+      return NextResponse.json(
+        { success: false, message: "Only PDF, DOCX, CSV, PPTX and TXT files are supported" },
+        { status: 400 },
+      );
+    }
+
+    if (file.size > MAX_FILE_BYTES) {
+      return NextResponse.json(
+        { success: false, message: "File is larger than 20 MB" },
+        { status: 413 },
+      );
+    }
+
+    await ConnectDB();
 
     const document = await Document.create({
       filename: file.name,
@@ -72,6 +71,8 @@ export async function POST(request: Request) {
     const chunks = [];
 
     for (const extractedDoc of extractedDocuments) {
+      // Blank or scanned pages have no text; skip them instead of failing the file
+      if (!extractedDoc.pageContent.trim()) continue;
       const splitDocs = await ChunkSplitter(extractedDoc.pageContent);
       chunks.push(...splitDocs);
     }

@@ -6,9 +6,9 @@ import React, { useState } from 'react';
 import axios from 'axios';
 
 const inputClass =
-  'w-full rounded-xl border border-transparent bg-slate-100 px-4 py-3 text-sm text-slate-900 outline-none transition duration-300 placeholder:text-slate-400 hover:bg-slate-200/70 focus:border-emerald-600 focus:bg-white focus:shadow-[0_0_0_4px_rgba(5,150,105,0.12)]';
+  'w-full rounded-xl border border-transparent bg-cyan-400/10 px-4 py-3 text-sm text-cyan-50 outline-none transition duration-300 placeholder:text-cyan-200/60 hover:bg-cyan-400/10 focus:border-cyan-400 focus:bg-[#06131a] focus:shadow-[0_0_0_4px_rgba(5,150,105,0.12)]';
 
-const labelClass = 'mb-1.5 block text-sm font-semibold text-slate-800';
+const labelClass = 'mb-1.5 block text-sm font-semibold text-cyan-50';
 
 /** Signup page ( /auth/signup ) */
 export default function SignupPage() {
@@ -110,36 +110,36 @@ export default function SignupPage() {
           />
         </div>
 
-        {error && <p className="text-sm text-red-600">{error}</p>}
+        {error && <p className="text-sm text-red-300">{error}</p>}
 
         <div className="pt-2">
           <button
             type="submit"
             disabled={loading}
-            className="w-full rounded-full bg-[#073d2e] px-6 py-3.5 text-sm font-semibold text-white shadow-lg shadow-emerald-900/25 transition duration-300 hover:bg-[#0a5240] disabled:opacity-60"
+            className="w-full rounded-full bg-[#0e7490] px-6 py-3.5 text-sm font-semibold text-white shadow-lg shadow-cyan-400/25 transition duration-300 hover:bg-[#155e75] disabled:opacity-60"
           >
             {loading ? 'Creating account...' : 'Create account'}
           </button>
         </div>
       </form>
 
-      <p className="mt-5 text-center text-[11px] leading-relaxed text-slate-400">
+      <p className="mt-5 text-center text-[11px] leading-relaxed text-cyan-200/60">
         By signing up, you agree to our{' '}
-        <Link href="/terms" className="underline underline-offset-2 hover:text-emerald-700">
+        <Link href="/terms" className="underline underline-offset-2 hover:text-cyan-300">
           Terms
         </Link>{' '}
         and{' '}
-        <Link href="/privacy" className="underline underline-offset-2 hover:text-emerald-700">
+        <Link href="/privacy" className="underline underline-offset-2 hover:text-cyan-300">
           Privacy Policy
         </Link>
         .
       </p>
 
-      <p className="mt-4 text-center text-xs text-slate-500">
+      <p className="mt-4 text-center text-xs text-cyan-200/60">
         Already have a Jarvis account?{' '}
         <Link
           href="/auth/login"
-          className="font-semibold text-slate-900 underline underline-offset-2 transition-colors hover:text-emerald-700"
+          className="font-semibold text-cyan-50 underline underline-offset-2 transition-colors hover:text-cyan-300"
         >
           Sign in
         </Link>

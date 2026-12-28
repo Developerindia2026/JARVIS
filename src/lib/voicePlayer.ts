@@ -1,0 +1,124 @@
+/**
+ * Plays sentences one after another in Jarvis's voice (/api/tts).
+ * The next sentence is prepared while the current one plays. If the voice is
+ * not available, the browser's built-in voice speaks instead.
+ */
+type Callbacks = { onStart?: () => void; onEnd?: () => void };
+type Entry = Callbacks & { text: string; audio?: Promise<AudioBuffer | null> };
+
+export class VoicePlayer {
+  private context: AudioContext | null = null;
+  private queue: Entry[] = [];
+  private playing = false;
+  private stopCurrent: (() => void) | null = null;
+  private retryAt = 0;
+
+  /** Loads the voice on the server, so the first sentence does not wait for it. */
+  warmUp(): void {
+    void fetch('/api/tts', { method: 'POST', body: '{}' }).catch(() => {});
+  }
+
+  /** Call from a click: the browser allows sound only after one. */
+  prepare(): void {
+    this.context ??= new AudioContext();
+    void this.context.resume();
+  }
+
+  /** onEnd is always called exactly once, also after cancel() or an error. */
+  say(text: string, callbacks: Callbacks): void {
+    this.queue.push({ text, ...callbacks });
+    if (this.playing) this.prepareNext();
+    else void this.run();
+  }
+
+  /**
+   * Only one sentence ahead: the browser allows six connections per server, and
+   * a long announcement would block every other request of the page.
+   */
+  private prepareNext(): void {
+    const next = this.queue[0];
+    if (next) next.audio ??= this.load(next.text);
+  }
+
+  cancel(): void {
+    const dropped = this.queue.splice(0);
+    this.stopCurrent?.();
+    dropped.forEach((entry) => entry.onEnd?.());
+  }
+
+  private async load(text: string): Promise<AudioBuffer | null> {
+    if (Date.now() < this.retryAt) return null;
+    try {
+      const response = await fetch('/api/tts', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ text }),
+        signal: AbortSignal.timeout(25_000),
+      });
+      if (!response.ok) throw new Error(`Status ${response.status}`);
+      this.context ??= new AudioContext();
+      return await this.context.decodeAudioData(await response.arrayBuffer());
+    } catch (error) {
+      console.warn('Jarvis voice unavailable, using the browser voice:', error);
+      this.retryAt = Date.now() + 60_000;
+      return null;
+    }
+  }
+
+  private async run(): Promise<void> {
+    this.playing = true;
+    for (let entry = this.queue.shift(); entry; entry = this.queue.shift()) {
+      let cancelled = false;
+      this.stopCurrent = () => (cancelled = true);
+      entry.audio ??= this.load(entry.text);
+      this.prepareNext();
+      const audio = await entry.audio;
+      if (!cancelled) {
+        entry.onStart?.();
+        await (audio && (await this.unlocked()) ? this.playAudio(audio) : this.playBrowserVoice(entry.text));
+      }
+      this.stopCurrent = null;
+      entry.onEnd?.();
+    }
+    this.playing = false;
+  }
+
+  /** resume() can wait forever when the browser blocks sound. */
+  private async unlocked(): Promise<boolean> {
+    const context = this.context!;
+    if (context.state !== 'running') {
+      await Promise.race([context.resume(), new Promise((resolve) => setTimeout(resolve, 1_500))]);
+    }
+    return context.state === 'running';
+  }
+
+  private playAudio(audio: AudioBuffer): Promise<void> {
+    return new Promise((resolve) => {
+      const source = this.context!.createBufferSource();
+      source.buffer = audio;
+      source.connect(this.context!.destination);
+      source.onended = () => resolve();
+      this.stopCurrent = () => source.stop();
+      source.start();
+    });
+  }
+
+  private playBrowserVoice(text: string): Promise<void> {
+    return new Promise((resolve) => {
+      if (!('speechSynthesis' in window)) return resolve();
+      const voices = window.speechSynthesis.getVoices();
+      const voice = voices.find((item) => item.lang.toLowerCase().startsWith('hi')) ?? voices.find((item) => item.lang.toLowerCase() === 'en-in');
+      const utterance = new SpeechSynthesisUtterance(text);
+      if (voice) utterance.voice = voice;
+      utterance.lang = voice?.lang ?? 'hi-IN';
+      utterance.pitch = 0.9;
+      utterance.onend = () => resolve();
+      utterance.onerror = () => resolve();
+      this.stopCurrent = () => {
+        window.speechSynthesis.cancel();
+        resolve();
+      };
+      window.speechSynthesis.speak(utterance);
+    });
+  }
+}

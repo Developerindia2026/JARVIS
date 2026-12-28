@@ -1,101 +1,191 @@
+import { spawn } from 'node:child_process';
+import fs from 'node:fs/promises';
+import path from 'node:path';
 import { createMCPClient } from '@ai-sdk/mcp';
 import type { ToolSet } from 'ai';
+import { childEnv } from '@/lib/jarvis/computer';
 
 /**
- * The Playwright MCP server must be running separately.
+ * Controls the user's own Chrome through the "Playwright Extension".
  *
- * Recommended server command:
- * npx -y @playwright/mcp@latest --extension --profile-dir-name="Profile 1" --port 8931 --host 127.0.0.1
+ * Jarvis starts the Playwright MCP server by itself on the first browser task
+ * and keeps the connection open, so later tasks start immediately.
  *
- * .env.local:
- * PLAYWRIGHT_MCP_URL=http://127.0.0.1:8931/mcp
+ * Optional settings in .env:
+ *   PLAYWRIGHT_MCP_URL=http://127.0.0.1:8931/mcp
+ *   PLAYWRIGHT_MCP_EXTENSION_TOKEN=...   (shown by the extension; skips its "Allow" page)
+ *   PLAYWRIGHT_MCP_PROFILE_DIR_NAME=Profile 1   (found automatically when empty)
  */
 const DEFAULT_MCP_URL = 'http://127.0.0.1:8931/mcp';
+const MCP_PACKAGE = '@playwright/mcp@0.0.88';
+const EXTENSION_ID = 'mmlmfjhmonkocbjadbfplnigmagldckm';
+const MAX_RESULT_CHARS = 14_000;
 
-type PlaywrightMcpClient = Awaited<ReturnType<typeof createMCPClient>>;
+/** Only what Jarvis needs: fewer tools make the model faster, and none of these run arbitrary code. */
+const ALLOWED_TOOLS = new Set([
+  'browser_navigate',
+  'browser_navigate_back',
+  'browser_snapshot',
+  'browser_click',
+  'browser_hover',
+  'browser_type',
+  'browser_fill_form',
+  'browser_press_key',
+  'browser_select_option',
+  'browser_tabs',
+  'browser_wait_for',
+  'browser_handle_dialog',
+]);
 
-export async function connectPlaywright(): Promise<{
-  client: PlaywrightMcpClient;
-  tools: ToolSet;
-}> {
-  const configuredUrl = process.env.PLAYWRIGHT_MCP_URL?.trim();
-  const rawUrl = configuredUrl || DEFAULT_MCP_URL;
+type Client = Awaited<ReturnType<typeof createMCPClient>>;
+type Connection = { client: Client; tools: ToolSet };
 
-  let mcpUrl: URL;
+const shared = globalThis as typeof globalThis & {
+  _jarvisBrowser?: Promise<Connection> | null;
+  _jarvisBrowserUsedAt?: number;
+};
 
+export class BrowserUnavailableError extends Error {
+  name = 'BrowserUnavailableError';
+}
+
+/** True while the user is in the middle of a browser task ("ab pehle wale pe click karo"). */
+export function browserUsedRecently(): boolean {
+  return Date.now() - (shared._jarvisBrowserUsedAt ?? 0) < 5 * 60_000;
+}
+
+function serverUrl(): URL {
+  const raw = process.env.PLAYWRIGHT_MCP_URL?.trim() || DEFAULT_MCP_URL;
+  let url: URL;
   try {
-    mcpUrl = new URL(rawUrl);
+    url = new URL(raw);
   } catch {
-    throw new Error(
-      `PLAYWRIGHT_MCP_INVALID_URL: "${rawUrl}" is not a valid URL. ` +
-        'Set PLAYWRIGHT_MCP_URL=http://127.0.0.1:8931/mcp in .env.local.'
-    );
+    throw new BrowserUnavailableError('PLAYWRIGHT_MCP_URL is not a valid URL.');
   }
-
-  if (mcpUrl.protocol !== 'http:' && mcpUrl.protocol !== 'https:') {
-    throw new Error(
-      'PLAYWRIGHT_MCP_INVALID_PROTOCOL: PLAYWRIGHT_MCP_URL must start with http:// or https://.'
-    );
+  if (!/^https?:$/.test(url.protocol) || url.username || url.password) {
+    throw new BrowserUnavailableError('PLAYWRIGHT_MCP_URL must be a plain http(s) URL.');
   }
+  return url;
+}
 
-  if (mcpUrl.username || mcpUrl.password) {
-    throw new Error('PLAYWRIGHT_MCP_INVALID_URL: Do not put credentials in PLAYWRIGHT_MCP_URL.');
-  }
-
-  let client: PlaywrightMcpClient | undefined;
-
+/** Any HTTP answer means the server is up (a plain GET is answered with 400). */
+async function isRunning(url: URL): Promise<boolean> {
   try {
-    client = await createMCPClient({
-      transport: {
-        type: 'http',
-        url: mcpUrl.toString(),
-      },
-    });
-
-    // This performs the MCP protocol handshake and retrieves the server tools.
-    // Do not test this endpoint with a plain browser GET request: /mcp expects
-    // MCP protocol messages, so a plain GET may correctly return HTTP 400.
-    const mcpTools = await client.tools();
-    const browserToolNames = Object.keys(mcpTools).filter((name) => name.startsWith('browser_'));
-
-    if (browserToolNames.length === 0) {
-      throw new Error(
-        'PLAYWRIGHT_MCP_NO_BROWSER_TOOLS: The MCP server responded, but it did not expose any browser_* tools. ' +
-          'Confirm that the server was started with --extension and that the installed package is @playwright/mcp.'
-      );
-    }
-
-    console.info(`[Playwright MCP] Connected: ${mcpUrl.toString()}`);
-    console.info(
-      `[Playwright MCP] Browser tools available (${browserToolNames.length}): ${browserToolNames.join(', ')}`
-    );
-
-    return {
-      client,
-      tools: mcpTools as ToolSet,
-    };
-  } catch (error) {
-    if (client) {
-      try {
-        await client.close();
-      } catch (closeError) {
-        console.error('[Playwright MCP] Error while closing failed client:', closeError);
-      }
-    }
-
-    if (error instanceof Error && error.message.startsWith('PLAYWRIGHT_MCP_')) {
-      throw error;
-    }
-
-    const detail = error instanceof Error ? error.message : String(error);
-
-    console.error(`[Playwright MCP] Could not connect to ${mcpUrl.toString()}:`, error);
-
-    throw new Error(
-      'PLAYWRIGHT_MCP_CONNECTION_FAILED: Could not complete the MCP handshake with ' +
-        `${mcpUrl.toString()}. ${detail} ` +
-        'Check that the Playwright MCP terminal is still running, that its port/host match PLAYWRIGHT_MCP_URL, ' +
-        'and that the Chrome extension is installed and connected.'
-    );
+    const response = await fetch(url, { signal: AbortSignal.timeout(1_000) });
+    await response.body?.cancel();
+    return true;
+  } catch {
+    return false;
   }
+}
+
+/** The Chrome profile that has the Playwright Extension installed. */
+async function findProfile(): Promise<string> {
+  const configured = process.env.PLAYWRIGHT_MCP_PROFILE_DIR_NAME?.trim();
+  if (configured) return configured;
+  const userData = path.join(process.env.LOCALAPPDATA ?? '', 'Google', 'Chrome', 'User Data');
+  const folders = await fs.readdir(userData).catch(() => [] as string[]);
+  for (const folder of folders) {
+    if (folder !== 'Default' && !/^Profile \d+$/.test(folder)) continue;
+    const found = await fs.stat(path.join(userData, folder, 'Extensions', EXTENSION_ID)).catch(() => null);
+    if (found) return folder;
+  }
+  return 'Default';
+}
+
+async function startServer(url: URL): Promise<void> {
+  const npx = path.join(path.dirname(process.execPath), 'node_modules', 'npm', 'bin', 'npx-cli.js');
+  const token = process.env.PLAYWRIGHT_MCP_EXTENSION_TOKEN?.trim();
+  const args = [
+    /*turbopackIgnore: true*/ npx, '-y', MCP_PACKAGE, '--extension',
+    '--profile-dir-name', await findProfile(),
+    '--host', '127.0.0.1', '--port', url.port || '80',
+  ];
+  console.info('[browser] Starting the Playwright MCP server');
+  const child = spawn(process.execPath, args, {
+    cwd: process.env.TEMP,
+    windowsHide: true,
+    stdio: 'ignore',
+    env: childEnv(token ? { PLAYWRIGHT_MCP_EXTENSION_TOKEN: token } : {}),
+  });
+  let failed = false;
+  child.once('error', () => (failed = true));
+  child.once('exit', () => (failed = true));
+  child.unref();
+
+  const deadline = Date.now() + 30_000; // the first start downloads the package
+  while (Date.now() < deadline && !failed) {
+    if (await isRunning(url)) return;
+    await new Promise((resolve) => setTimeout(resolve, 250));
+  }
+  throw new BrowserUnavailableError('The Playwright MCP server did not start.');
+}
+
+function shorten(result: unknown): unknown {
+  const content = (result as { content?: unknown })?.content;
+  if (!Array.isArray(content)) return result;
+  return {
+    ...(result as object),
+    content: content.map((part) =>
+      part?.type === 'text' && part.text.length > MAX_RESULT_CHARS
+        ? { ...part, text: `${part.text.slice(0, MAX_RESULT_CHARS)}\n[page shortened]` }
+        : part
+    ),
+  };
+}
+
+function forget(connection: Connection): void {
+  shared._jarvisBrowser = null;
+  void connection.client.close().catch(() => {});
+}
+
+async function connect(): Promise<Connection> {
+  const url = serverUrl();
+  if (!(await isRunning(url))) {
+    if (!/^(?:127\.0\.0\.1|localhost)$/.test(url.hostname) || process.env.VERCEL) {
+      throw new BrowserUnavailableError(`No Playwright MCP server at ${url.host}.`);
+    }
+    await startServer(url);
+  }
+
+  let client: Client | undefined;
+  try {
+    client = await createMCPClient({ transport: { type: 'http', url: url.href } });
+    const all = await client.tools();
+    const connection: Connection = { client, tools: {} };
+    for (const [name, definition] of Object.entries(all)) {
+      if (!ALLOWED_TOOLS.has(name)) continue;
+      const execute = definition.execute;
+      connection.tools[name] = {
+        ...definition,
+        execute: async (input: never, options: never) => {
+          shared._jarvisBrowserUsedAt = Date.now();
+          try {
+            return shorten(await execute(input, options));
+          } catch (error) {
+            // The session ended (Chrome or the server was closed): reconnect next time
+            forget(connection);
+            throw error;
+          }
+        },
+      } as ToolSet[string];
+    }
+    if (!Object.keys(connection.tools).length) {
+      throw new Error('The server has no browser tools.');
+    }
+    return connection;
+  } catch (error) {
+    await client?.close().catch(() => {});
+    console.error('[browser] Connection failed:', error);
+    throw new BrowserUnavailableError('Could not connect to the Playwright MCP server.');
+  }
+}
+
+/** Reuses one connection for all requests. */
+export async function getBrowserTools(): Promise<ToolSet> {
+  shared._jarvisBrowser ??= connect().catch((error) => {
+    shared._jarvisBrowser = null;
+    throw error;
+  });
+  return (await shared._jarvisBrowser).tools;
 }
