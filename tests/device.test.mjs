@@ -27,21 +27,29 @@ function ask(body, headers = {}, method = 'POST') {
   });
 }
 
-test('the launcher only accepts a plain site address', () => {
-  assert.match(agentLauncher(SITE), /jarvis-agent\.cjs" "https:\/\/jarvis\.example\.com"\r\n/);
-  for (const bad of ['https://a.com" & calc & "', 'https://a.com/%PATH%', 'ftp://a.com', 'https://']) assert.equal(agentLauncher(bad), null, bad);
+const agentCode = await fs.readFile('public/jarvis-agent.cjs', 'utf8');
+
+test('the launcher only accepts a plain site address and the real agent', () => {
+  for (const bad of ['https://a.com" & calc & "', 'https://a.com/%PATH%', 'ftp://a.com', 'https://']) {
+    assert.throws(() => agentLauncher(bad, agentCode), /address/, bad);
+  }
+  assert.throws(() => agentLauncher(SITE, '<!DOCTYPE html><title>Login</title>'), /did not return/);
 });
 
 test('PC agent', async (t) => {
   // A home folder of its own, so the test does not touch real files
   const home = await fs.mkdtemp(path.join(os.tmpdir(), 'jarvis-agent-test-'));
-  const agent = spawn(process.execPath, [path.resolve('public/jarvis-agent.cjs'), SITE], {
+  // Started like a user does: by the downloaded file, also when Chrome renamed it
+  await fs.writeFile(path.join(home, 'jarvis-pc-agent (1).cmd'), agentLauncher(SITE, agentCode));
+  const agent = spawn('cmd.exe', ['/d', '/c', '.\\jarvis-pc-agent (1).cmd'], {
+    cwd: home,
     env: { ...process.env, USERPROFILE: home, HOME: home },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   t.after(async () => {
     const closed = new Promise((resolve) => agent.once('close', resolve));
-    agent.kill();
+    // Also stops the agent that the file started
+    spawn('taskkill', ['/pid', String(agent.pid), '/t', '/f'], { stdio: 'ignore' });
     await closed;
     await fs.rm(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
   });
@@ -55,6 +63,8 @@ test('PC agent', async (t) => {
     agent.stderr.on('data', read);
     agent.once('exit', () => reject(new Error(`The agent stopped: ${log}`)));
   });
+
+  assert.equal(await fs.readFile(path.join(home, '.jarvis', 'agent', 'jarvis-agent.cjs'), 'utf8'), agentCode);
 
   const tool = (turnId, name, input, extra = {}) => ask({ op: 'tool', payload: { turnId, name, input, ...extra } }).then(({ json }) => json);
 

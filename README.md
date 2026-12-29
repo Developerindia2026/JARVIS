@@ -20,6 +20,7 @@ A hosted server cannot reach the computer of the user, so it sends actions throu
 
 - **Without any setup** the page itself opens websites, YouTube and searches. Chrome blocks tabs that open without a click (voice commands), so allow pop-ups for the site once; until then Jarvis shows a button
 - **With the Jarvis PC Agent** everything works as on a local server: clicking and typing in Chrome, apps, files, volume, power. The user downloads a small file from the puzzle button, opens it (needs Windows and Node.js) and presses "Connect karo"
+- The agent only works for the exact address it was downloaded from. Use the production domain: every Vercel preview has a new address
 - The agent (`src/agent/`, built by `npm run build:agent`) only listens on 127.0.0.1, only accepts the site it was downloaded from, and applies `policy.ts` on the user's computer. Whoever controls the site can control connected computers, so protect the Vercel and GitHub accounts
 - `JARVIS_COMPUTER_ACCESS=off` on the server also turns the agent off for this site
 - Reminders are checked while a Jarvis tab is open

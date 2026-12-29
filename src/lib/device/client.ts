@@ -1,4 +1,5 @@
 /** Browser side of device calls: opens tabs, and passes the rest to the PC agent on this computer. */
+import { agentLauncher } from './setup';
 import { AGENT_URL, type AgentOp, type DeviceCall, type DeviceInfo, type DeviceOutcome, type ToolOutcome } from './protocol';
 
 const ENABLED_KEY = 'jarvis-pc-agent';
@@ -37,6 +38,18 @@ async function askAgent(op: AgentOp, payload: object = {}, signal?: AbortSignal)
 async function ping(timeoutMs: number): Promise<boolean> {
   connected = await askAgent('ping', {}, AbortSignal.timeout(timeoutMs)).then((outcome) => outcome.ok, () => false);
   return connected;
+}
+
+/** Saves the file that starts the PC agent for this site. */
+export async function downloadAgent(): Promise<void> {
+  const response = await fetch('/jarvis-agent.cjs', { cache: 'no-cache' });
+  if (!response.ok) throw new Error(`The PC agent is missing on this site (${response.status}).`);
+  const file = new Blob([agentLauncher(location.origin, await response.text())], { type: 'application/octet-stream' });
+  const link = document.createElement('a');
+  link.href = URL.createObjectURL(file);
+  link.download = 'jarvis-pc-agent.cmd';
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 60_000);
 }
 
 /** Called by a button. Waits long enough for the user to answer Chrome's question. */

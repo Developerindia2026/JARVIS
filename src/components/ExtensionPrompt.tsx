@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { Check, Download, ExternalLink, Puzzle, X } from 'lucide-react';
-import { connectAgent, isAgentConnected } from '@/lib/device/client';
+import { connectAgent, downloadAgent, isAgentConnected } from '@/lib/device/client';
 import { EXTENSION_STORE_URL, type ExtensionState } from '@/lib/mcp/extension';
 
 const LATER_KEY = 'jarvis-extension-later';
@@ -41,6 +41,7 @@ export default function ExtensionPrompt() {
   const [storeOpened, setStoreOpened] = useState(false);
   const [connecting, setConnecting] = useState(false);
   const [connectFailed, setConnectFailed] = useState(false);
+  const [downloadFailed, setDownloadFailed] = useState(false);
   const [wrongBrowser, setWrongBrowser] = useState(false);
   const dialogRef = useRef<HTMLDialogElement>(null);
   const installRef = useRef<HTMLAnchorElement>(null);
@@ -101,6 +102,13 @@ export default function ExtensionPrompt() {
   if (state === null || (installed && !open)) return null;
 
   const hosted = state === 'unknown';
+  const download = () => {
+    setDownloadFailed(false);
+    downloadAgent().catch((error) => {
+      console.error('[device] Agent download failed:', error);
+      setDownloadFailed(true);
+    });
+  };
   const connect = async () => {
     setConnecting(true);
     setConnectFailed(false);
@@ -205,13 +213,18 @@ export default function ExtensionPrompt() {
                   </a>
                   {hosted && (
                     <>
-                      <a
-                        href="/api/device/setup"
-                        download
+                      <button
+                        type="button"
+                        onClick={download}
                         className="flex min-h-11 items-center justify-center gap-2 border border-cyan-400/40 px-4 text-sm font-semibold text-cyan-100 transition hover:bg-cyan-400/10"
                       >
                         PC Agent download karo <Download size={15} />
-                      </a>
+                      </button>
+                      {downloadFailed && (
+                        <p role="alert" className="border-l-2 border-amber-400 bg-amber-400/10 p-3 text-sm text-amber-100">
+                          Download nahi ho paya. Page reload karke dobara try karo.
+                        </p>
+                      )}
                       <button
                         type="button"
                         onClick={() => void connect()}
