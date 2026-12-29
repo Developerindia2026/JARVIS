@@ -10,6 +10,7 @@ npm test        # command parser, safety rules and speech
 - **Instant commands** ("okay jarvis, youtube kholo") run without the AI model: `src/lib/jarvis/commands.ts`
 - **Everything else** goes to the AI model with computer and browser tools: `src/lib/jarvis/agent.ts`, `tools.ts`
 - **Calendar and alarms**: `src/lib/schedule/`. `clock.ts` runs inside the server and speaks through the open tab, or directly through the speakers when no tab is open
+- **Extension popup**: `src/components/ExtensionPrompt.tsx` asks for the Playwright Extension when it is missing. On this computer the server checks Chrome; on a remote server the user confirms it, and browser control is not available there
 - **Safety rules** (what needs a "haan", what is never allowed): `src/lib/jarvis/policy.ts`
 - Old versions of files that Jarvis changes are kept in `%USERPROFILE%\.jarvis\backups`
 

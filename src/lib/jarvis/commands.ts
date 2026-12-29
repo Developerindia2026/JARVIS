@@ -7,13 +7,13 @@
  */
 
 export type InstantCommand =
-  | { type: 'open_site'; name: string; url: string }
+  | { type: 'open_site'; name: string; url: string; newTab?: boolean }
   | { type: 'open_folder'; name: string; folder: KnownFolder }
   | { type: 'open_settings'; name: string; page: string }
   | { type: 'open_app'; name: string }
-  | { type: 'youtube_play'; query: string }
-  | { type: 'youtube_search'; query: string }
-  | { type: 'google_search'; query: string }
+  | { type: 'youtube_play'; query: string; newTab?: boolean }
+  | { type: 'youtube_search'; query: string; newTab?: boolean }
+  | { type: 'google_search'; query: string; newTab?: boolean }
   | { type: 'media'; action: MediaAction }
   | { type: 'screenshot' }
   | { type: 'lock' }
@@ -113,6 +113,7 @@ const HINDI_WORDS: Record<string, string> = {
   सेटिंग: 'settings', सेटिंग्स: 'settings', वाईफाई: 'wifi', ब्लूटूथ: 'bluetooth',
   डाउनलोड: 'downloads', डाउनलोड्स: 'downloads', डेस्कटॉप: 'desktop', डॉक्यूमेंट्स: 'documents',
   फोल्डर: 'folder', ऐप: 'app', एप: 'app',
+  टैब: 'tab', नया: 'new', नए: 'new', नये: 'new', नई: 'new',
   ओपन: 'open', खोलो: 'open', खोल: 'open', खोलना: 'open', खोलिए: 'open', खोलें: 'open',
   सर्च: 'search', प्ले: 'play', चलाओ: 'play', चला: 'play', चलाना: 'play', बजाओ: 'play', सुनाओ: 'play', लगाओ: 'play',
   गाना: 'song', गाने: 'song', सॉन्ग: 'song', म्यूजिक: 'music', वीडियो: 'video',
@@ -160,6 +161,10 @@ const TRAILING = /(?:\s+(?:karo|kro|kar|kr|karna|krna|kardo|krdo|do|de|dena|na|p
 /** A second task hides in the query ("lofi search karo aur pehla chalao"). */
 const hasSecondTask = (query: string) => /(?:^|\s)(?:aur|phir|then|uske baad)(?:\s|$)/.test(query);
 
+/** "play this song": only the conversation tells which song, so the AI model must answer. */
+const POINTS_BACK =
+  /^(?:this|that|it|same|ye|yeh|wo|woh|wahi|yahi|is|us|isko|usko|ise|use|यह|ये|वह|वो|वही|यही|इस|उस|इसे|उसे|इसको|उसको)(?: (?:wala|wali|one|song|songs|gaana|gana|gaane|video|music))*$/;
+
 function parseSearch(text: string): InstantCommand | null {
   const site = '(youtube|google)';
   const verb = `(search|dhundo|${PLAY})`;
@@ -179,7 +184,7 @@ function parseSearch(text: string): InstantCommand | null {
     const match = pattern.exec(body);
     if (!match) continue;
     const query = match[queryIndex].replace(TRAILING, '').trim();
-    if (!query || hasSecondTask(query)) return null;
+    if (!query || hasSecondTask(query) || POINTS_BACK.test(query)) return null;
     const isSearch = /^(?:search|dhundo)$/.test(match[verbIndex]);
     if (match[siteIndex] === 'google') return isSearch ? { type: 'google_search', query } : null;
     return { type: isSearch ? 'youtube_search' : 'youtube_play', query };
@@ -189,7 +194,7 @@ function parseSearch(text: string): InstantCommand | null {
   const song =
     new RegExp(`^(.+ (?:song|songs|gaana|gana|gaane)) (?:${PLAY})$`).exec(body) ??
     /^play (.+ (?:song|songs|gaana|gana))$/.exec(body);
-  if (song && !hasSecondTask(song[1])) return { type: 'youtube_play', query: song[1] };
+  if (song && !hasSecondTask(song[1]) && !POINTS_BACK.test(song[1])) return { type: 'youtube_play', query: song[1] };
   return null;
 }
 
@@ -202,9 +207,30 @@ const MEDIA: [RegExp, MediaAction][] = [
   [/^(?:previous|pichla) (?:song|gaana|gana|track)$/, 'previous'],
 ];
 
+/** "in a new tab" / "new tab me", anywhere in the sentence */
+const IN_NEW_TAB = /(?:^|\s)(?:(?:on|in) )?(?:(?:a|the|ek) )?(?:new|naya|naye|nayi|another) tab(?: (?:me|mein|pe|par))?(?=\s|$)/;
+/** "okay now play ..." */
+const LEAD_IN = /^(?:(?:ok|okay|now|ab|abhi|acha|accha|so)\s+)+(?=\S)/;
+
 export function parseInstantCommand(message: string): InstantCommand | null {
   if (message.length > 160) return null;
-  const text = normalizeCommand(message);
+  const text = normalizeCommand(message).replace(LEAD_IN, '');
+  if (!IN_NEW_TAB.test(text)) return parseText(text);
+
+  if (/(?:^|\s)(?:mat|nahi|nahin|na(?= \S)|not|no|don't|dont|never|without|bina|मत|नहीं|बिना)(?:\s|$)/.test(text)) return null;
+  const command = parseText(text.replace(IN_NEW_TAB, ' ').replace(/\s+/g, ' ').trim());
+  switch (command?.type) {
+    case 'open_site':
+    case 'youtube_play':
+    case 'youtube_search':
+    case 'google_search':
+      return { ...command, newTab: true };
+    default:
+      return null;
+  }
+}
+
+function parseText(text: string): InstantCommand | null {
   if (!text) return null;
 
   if (/^(?:time (?:kya|kitna) (?:hua|ho raha|hai)(?: hai)?|kitne baje(?: hai| hain)?|what time is it(?: now)?|what(?:'s| is) the time|time batao)$/.test(text)) {

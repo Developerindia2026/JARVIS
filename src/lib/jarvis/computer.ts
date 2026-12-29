@@ -86,13 +86,18 @@ async function runOrThrow(script: string, options?: Parameters<typeof runPowerSh
 
 /* ───────────── Opening things ───────────── */
 
-export async function openUrl(url: string): Promise<string> {
+/** Adds "https://" when it is missing; refuses anything that is not a web page. */
+export function webUrl(url: string): string {
   const parsed = new URL(/^[a-z][a-z0-9+.-]*:/i.test(url) ? url : `https://${url}`);
   if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
     throw new Error('Only http and https links can be opened.');
   }
-  await launch(system32('System32', 'rundll32.exe'), ['url.dll,FileProtocolHandler', parsed.href]);
   return parsed.href;
+}
+
+/** Always a new tab in the default browser. Use openSite (site.ts), which reuses tabs. */
+export async function openUrl(url: string): Promise<void> {
+  await launch(system32('System32', 'rundll32.exe'), ['url.dll,FileProtocolHandler', webUrl(url)]);
 }
 
 export async function openInExplorer(target: string): Promise<void> {

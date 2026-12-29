@@ -8,6 +8,7 @@ import { MEDIA_ACTIONS, SETTINGS_PAGES } from './commands';
 import * as computer from './computer';
 import { askFirst } from './confirmations';
 import * as policy from './policy';
+import { openSite } from './site';
 
 /** State of one request, shared by all tools. */
 export type TurnContext = {
@@ -16,6 +17,8 @@ export type TurnContext = {
   sawUntrustedContent: boolean;
   /** Set when an action is waiting for the user's yes; ends the turn. */
   confirmation: string | null;
+  /** The user asked for a new tab in this message; the AI model cannot decide that itself. */
+  newTabAllowed: boolean;
   /** Popups to show; emptied by the agent */
   reports: Report[];
 };
@@ -56,11 +59,36 @@ export function createComputerTools(turn: TurnContext): ToolSet {
       }
     );
 
+  // A page the model opens twice in one turn gets one new tab
+  const openedInNewTab = new Set<string>();
+  const openPage = async (input: string) => {
+    const url = computer.webUrl(input);
+    const newTab = turn.newTabAllowed && !openedInNewTab.has(url);
+    openedInNewTab.add(url);
+    const { how, problem } = await openSite(url, newTab);
+    if (problem) return { tab: 'open', url, problem, note: 'The tab exists. Do not open it again.' };
+    const done = {
+      new: 'Opened in a new tab',
+      reused: 'Opened in the tab that already had this site',
+      focused: 'This site was already open; its tab is now in front',
+      untracked: 'Opened in the default browser',
+    }[how];
+    return `${done}: ${url}. Done, do not open it again.`;
+  };
+
   return {
     open_website: tool({
-      description: 'Open a website in the default browser.',
+      description:
+        'Open a website. Uses the tab that already has this site, otherwise a new tab; opens an extra tab only if the user asked for one. Call it once per site.',
       inputSchema: z.object({ url: z.string() }),
-      execute: safely(async ({ url }) => `Opened ${await computer.openUrl(url)}`),
+      execute: safely(async ({ url }) => openPage(url)),
+    }),
+
+    play_youtube: tool({
+      description:
+        'Play a song or video on YouTube, in the YouTube tab that is already open. Call it once. Take the title from the conversation when the user says "this song".',
+      inputSchema: z.object({ query: z.string().describe('Song or video title, with the artist if known') }),
+      execute: safely(async ({ query }) => openPage(await computer.findYouTubeVideo(query))),
     }),
 
     open_app: tool({

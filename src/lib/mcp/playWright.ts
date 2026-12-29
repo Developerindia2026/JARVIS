@@ -4,6 +4,7 @@ import path from 'node:path';
 import { createMCPClient } from '@ai-sdk/mcp';
 import type { ToolSet } from 'ai';
 import { childEnv } from '@/lib/jarvis/computer';
+import { EXTENSION_ID } from './extension';
 
 /**
  * Controls the user's own Chrome through the "Playwright Extension".
@@ -18,7 +19,6 @@ import { childEnv } from '@/lib/jarvis/computer';
  */
 const DEFAULT_MCP_URL = 'http://127.0.0.1:8931/mcp';
 const MCP_PACKAGE = '@playwright/mcp@0.0.88';
-const EXTENSION_ID = 'mmlmfjhmonkocbjadbfplnigmagldckm';
 const MAX_RESULT_CHARS = 14_000;
 
 /** Only what Jarvis needs: fewer tools make the model faster, and none of these run arbitrary code. */
@@ -42,6 +42,7 @@ type Connection = { client: Client; tools: ToolSet };
 
 const shared = globalThis as typeof globalThis & {
   _jarvisBrowser?: Promise<Connection> | null;
+  _jarvisConnection?: Connection | null;
   _jarvisBrowserUsedAt?: number;
 };
 
@@ -79,18 +80,26 @@ async function isRunning(url: URL): Promise<boolean> {
   }
 }
 
-/** The Chrome profile that has the Playwright Extension installed. */
-async function findProfile(): Promise<string> {
+/** The Chrome profile that has the Playwright Extension installed, or null. */
+async function findExtensionProfile(): Promise<string | null> {
   const configured = process.env.PLAYWRIGHT_MCP_PROFILE_DIR_NAME?.trim();
-  if (configured) return configured;
   const userData = path.join(process.env.LOCALAPPDATA ?? '', 'Google', 'Chrome', 'User Data');
   const folders = await fs.readdir(userData).catch(() => [] as string[]);
   for (const folder of folders) {
-    if (folder !== 'Default' && !/^Profile \d+$/.test(folder)) continue;
+    if (configured ? folder !== configured : folder !== 'Default' && !/^Profile \d+$/.test(folder)) continue;
     const found = await fs.stat(path.join(userData, folder, 'Extensions', EXTENSION_ID)).catch(() => null);
     if (found) return folder;
   }
-  return 'Default';
+  return null;
+}
+
+async function findProfile(): Promise<string> {
+  return process.env.PLAYWRIGHT_MCP_PROFILE_DIR_NAME?.trim() || (await findExtensionProfile()) || 'Default';
+}
+
+/** Is the extension installed in Chrome on the computer that runs this server? */
+export async function isExtensionInstalled(): Promise<boolean> {
+  return (await findExtensionProfile()) !== null;
 }
 
 async function startServer(url: URL): Promise<void> {
@@ -135,6 +144,9 @@ function shorten(result: unknown): unknown {
 }
 
 function forget(connection: Connection): void {
+  // A late error of an old connection must not drop the new one
+  if (shared._jarvisConnection !== connection) return;
+  shared._jarvisConnection = null;
   shared._jarvisBrowser = null;
   void connection.client.close().catch(() => {});
 }
@@ -163,8 +175,10 @@ async function connect(): Promise<Connection> {
           try {
             return shorten(await execute(input, options));
           } catch (error) {
-            // The session ended (Chrome or the server was closed): reconnect next time
-            forget(connection);
+            // The session ended (the server was closed): reconnect next time. A cancelled
+            // request is no reason: reconnecting loses the tabs and opens an "Allow" page.
+            const { abortSignal } = options as { abortSignal?: AbortSignal };
+            if (!abortSignal?.aborted) forget(connection);
             throw error;
           }
         },
@@ -173,6 +187,7 @@ async function connect(): Promise<Connection> {
     if (!Object.keys(connection.tools).length) {
       throw new Error('The server has no browser tools.');
     }
+    shared._jarvisConnection = connection;
     return connection;
   } catch (error) {
     await client?.close().catch(() => {});

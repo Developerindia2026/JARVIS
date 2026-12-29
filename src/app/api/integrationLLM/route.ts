@@ -6,6 +6,7 @@ import { takePending } from '@/lib/jarvis/confirmations';
 import { runInstantCommand } from '@/lib/jarvis/instant';
 import { isComputerAccessAllowed, isSameOrigin } from '@/lib/jarvis/policy';
 import type { TurnContext } from '@/lib/jarvis/tools';
+import { wantsNewTab } from '@/lib/mcp/tabs';
 import { getSession } from '@/lib/session';
 import { retrieveContext } from '@/lib/vector/retrieve';
 
@@ -76,7 +77,13 @@ export async function POST(request: Request) {
   const signal = AbortSignal.any([request.signal, stopped.signal]);
 
   async function* answer(): AsyncGenerator<AgentEvent> {
-    const turn: TurnContext = { userId: session!.id, sawUntrustedContent: false, confirmation: null, reports: [] };
+    const turn: TurnContext = {
+      userId: session!.id,
+      sawUntrustedContent: false,
+      confirmation: null,
+      newTabAllowed: wantsNewTab(message),
+      reports: [],
+    };
     let prompt = message;
     let approvedResult = '';
 

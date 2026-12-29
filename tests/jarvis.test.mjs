@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { parseConfirmation, parseInstantCommand } from '../src/lib/jarvis/commands.ts';
+import { openInTab, parseTabs, wantsNewTab } from '../src/lib/mcp/tabs.ts';
 import * as policy from '../src/lib/jarvis/policy.ts';
 import { announcement, fromIst, nextOccurrence, toIst } from '../src/lib/schedule/time.ts';
 import { parseNewsFeed } from '../src/lib/jarvis/news.ts';
@@ -156,4 +157,86 @@ test('news feed', () => {
   assert.deepEqual(items, [
     { heading: 'Rain & fog hit Delhi flights', url: 'https://news.google.com/a?oc=5', source: 'The Hindu', date: '2026-12-28T03:49:00.000Z' },
   ]);
+});
+
+test('songs play in the open tab unless a new tab is asked for', () => {
+  const cases = {
+    'open youtube': ['open_site', undefined],
+    'okay now play kesariya song on youtube': ['youtube_play', undefined],
+    'ab youtube pe kesariya chalao': ['youtube_play', undefined],
+    'play kesariya on youtube on new tab': ['youtube_play', true],
+    'play kesariya on youtube in a new tab': ['youtube_play', true],
+    'new tab me youtube kholo na': ['open_site', true],
+    'youtube pe kesariya new tab me chalao': ['youtube_play', true],
+    'नए टैब में यूट्यूब खोलो': ['open_site', true],
+  };
+  for (const [text, [type, newTab]] of Object.entries(cases)) {
+    const command = parseInstantCommand(text);
+    assert.equal(command?.type, type, text);
+    assert.equal(command?.newTab, newTab, text);
+    assert.doesNotMatch(command.query ?? '', /tab|now/, text);
+  }
+  // The AI model knows from the conversation which song is meant
+  for (const text of ['okay now play this song on youtube', 'play this song', 'ye gaana chalao', 'open new tab', 'youtube kholo new tab mat kholo']) {
+    assert.equal(parseInstantCommand(text), null, text);
+  }
+  for (const text of ['play this on youtube on new tab', 'naye tab me chalao', 'alag se new tab me kholo', 'नए टैब में चलाओ', 'new tab me kholo na']) {
+    assert.equal(wantsNewTab(text), true, text);
+  }
+  for (const text of ['open youtube', 'new tab mat kholo', "don't use a new tab", 'close this tab', 'na new tab kholo']) {
+    assert.equal(wantsNewTab(text), false, text);
+  }
+});
+
+/** Behaves like browser_tabs and browser_navigate of the Playwright MCP server. */
+function fakeChrome(urls, { navigate } = {}) {
+  const chrome = { tabs: [...urls], current: 0, calls: [] };
+  chrome.call = async (name, input) => {
+    chrome.calls.push(input.action ?? name);
+    if (name === 'browser_navigate' || input.url) {
+      if (input.action === 'new') chrome.current = chrome.tabs.push(input.url) - 1;
+      else chrome.tabs[chrome.current] = input.url;
+      if (navigate) return navigate();
+    }
+    if (input.action === 'select') chrome.current = input.index;
+    const text = chrome.tabs.map((url, i) => `- ${i}:${i === chrome.current ? ' (current)' : ''} [A [b](c) title](${url})`);
+    return { content: [{ type: 'text', text: `### Result\n${text.join('\n')}` }] };
+  };
+  return chrome;
+}
+
+test('one tab per site', async () => {
+  const home = 'https://www.youtube.com';
+  const video = `${home}/watch?v=abcdefghijk`;
+  const chrome = fakeChrome(['about:blank']);
+
+  assert.equal((await openInTab(chrome.call, home)).how, 'new');
+  assert.deepEqual(chrome.tabs, [home], 'the empty tab is used');
+  assert.equal((await openInTab(chrome.call, home)).how, 'focused');
+  assert.equal((await openInTab(chrome.call, video)).how, 'reused');
+  assert.deepEqual(chrome.tabs, [video]);
+  assert.equal((await openInTab(chrome.call, home)).how, 'focused');
+  assert.deepEqual(chrome.tabs, [video], 'the video is not interrupted');
+
+  await openInTab(chrome.call, 'https://github.com');
+  assert.deepEqual(chrome.tabs, [video, 'https://github.com'], 'another site gets its own tab');
+  await openInTab(chrome.call, `${home}/watch?v=2`);
+  assert.deepEqual(chrome.tabs, [`${home}/watch?v=2`, 'https://github.com'], 'found again behind another tab');
+
+  await openInTab(chrome.call, video, { newTab: true });
+  assert.equal(chrome.tabs.length, 3, 'a new tab when asked for');
+});
+
+test('a slow or broken page never opens a second tab', async () => {
+  const url = 'https://www.youtube.com';
+  const slow = fakeChrome(['about:blank'], { navigate: () => new Promise(() => {}) });
+  assert.deepEqual(await openInTab(slow.call, url, { loadWaitMs: 20 }), { how: 'new' });
+  assert.equal(slow.tabs.length, 1);
+
+  const broken = fakeChrome(['https://a.com'], { navigate: () => ({ isError: true, content: [{ type: 'text', text: 'timeout' }] }) });
+  assert.deepEqual(await openInTab(broken.call, url), { how: 'new', problem: 'timeout' });
+  assert.equal(broken.calls.filter((call) => call === 'new').length, 1);
+
+  await assert.rejects(openInTab(async () => ({ isError: true, content: [{ type: 'text', text: 'not connected' }] }), url), /not connected/);
+  assert.deepEqual(parseTabs('No open tabs. Navigate to a URL to create one.'), []);
 });

@@ -1,8 +1,8 @@
 /** Runs instant commands (see commands.ts). Returns the reply, or null to ask the AI model. */
-import { browserUsedRecently, getBrowserTools } from '@/lib/mcp/playWright';
 import type { InstantCommand } from './commands';
 import * as computer from './computer';
 import { knownFolder } from './policy';
+import { openSite } from './site';
 
 const MEDIA_REPLY = {
   volume_up: 'Volume badha diya.',
@@ -16,20 +16,15 @@ const MEDIA_REPLY = {
 const now = (options: Intl.DateTimeFormatOptions) =>
   new Date().toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', ...options });
 
-/** Uses the tab Jarvis already controls, so the next command can continue there. */
-async function openSite(url: string): Promise<void> {
-  if (browserUsedRecently()) {
-    try {
-      const navigate = (await getBrowserTools()).browser_navigate?.execute as
-        | ((input: { url: string }, options: object) => Promise<{ isError?: boolean }>)
-        | undefined;
-      const result = await navigate?.({ url }, { toolCallId: 'instant', messages: [], abortSignal: AbortSignal.timeout(8_000) });
-      if (result && !result.isError) return;
-    } catch {
-      // Fall through to the default browser
-    }
+/** Opens the page and adds to the reply what the user should know. */
+async function openAndReply(url: string, newTab: boolean | undefined, reply: string, focusedReply = reply): Promise<string> {
+  const { how, problem } = await openSite(url, newTab);
+  if (problem) {
+    console.warn('[browser] The page reported a problem:', problem);
+    return 'Tab khol diya, lekin page theek se load nahi hua. Ek baar dekh lijiye, Sir.';
   }
-  await computer.openUrl(url);
+  if (how === 'untracked') return `${reply} Chrome control connected nahi hai, isliye alag tab mein khula.`;
+  return how === 'focused' ? focusedReply : reply;
 }
 
 export async function runInstantCommand(command: InstantCommand, computerAllowed: boolean): Promise<string | null> {
@@ -39,8 +34,12 @@ export async function runInstantCommand(command: InstantCommand, computerAllowed
 
   switch (command.type) {
     case 'open_site':
-      await openSite(command.url);
-      return `${command.name} khol diya, Sir.`;
+      return openAndReply(
+        command.url,
+        command.newTab,
+        `${command.name} khol diya, Sir.`,
+        `${command.name} pehle se khula tha, wahi tab dikha diya, Sir.`
+      );
     case 'open_folder':
       await computer.openInExplorer(knownFolder(command.folder));
       return `${command.name} folder khol diya, Sir.`;
@@ -53,15 +52,24 @@ export async function runInstantCommand(command: InstantCommand, computerAllowed
     }
     case 'youtube_play': {
       const url = await computer.findYouTubeVideo(command.query);
-      await openSite(url);
-      return url.includes('/watch') ? `YouTube par "${command.query}" chala diya.` : `YouTube par "${command.query}" ke results khol diye.`;
+      return openAndReply(
+        url,
+        command.newTab,
+        url.includes('/watch') ? `YouTube par "${command.query}" chala diya.` : `YouTube par "${command.query}" ke results khol diye.`
+      );
     }
     case 'youtube_search':
-      await openSite(`https://www.youtube.com/results?search_query=${encodeURIComponent(command.query)}`);
-      return `YouTube par "${command.query}" search kar diya.`;
+      return openAndReply(
+        `https://www.youtube.com/results?search_query=${encodeURIComponent(command.query)}`,
+        command.newTab,
+        `YouTube par "${command.query}" search kar diya.`
+      );
     case 'google_search':
-      await openSite(`https://www.google.com/search?q=${encodeURIComponent(command.query)}`);
-      return `Google par "${command.query}" search kar diya.`;
+      return openAndReply(
+        `https://www.google.com/search?q=${encodeURIComponent(command.query)}`,
+        command.newTab,
+        `Google par "${command.query}" search kar diya.`
+      );
     case 'media':
       await computer.pressMediaKey(command.action);
       return MEDIA_REPLY[command.action];

@@ -18,6 +18,7 @@ import { display } from '@/lib/fonts';
 import axios from 'axios';
 import JarvisVoice, { type VoiceHandle } from './wakeJarvis';
 import Scheduler from './Scheduler';
+import ExtensionPrompt from './ExtensionPrompt';
 import { ArrowUp, FileText, LogOut, Plus, UserRound } from 'lucide-react';
 import type { WidgetPhase } from './JarvisWidget';
 import HudCore from './hud/HudCore';
@@ -556,6 +557,7 @@ export default function Dashboard() {
           <button type="button" onClick={startNewChat} aria-label="New chat" title="New chat" className="hud-icon-button">
             <Plus size={18} />
           </button>
+          <ExtensionPrompt />
           <Scheduler onItemsChange={setSchedules} onAnnounce={announce} onCommand={queueCommand} />
 
           <details className="group relative">
