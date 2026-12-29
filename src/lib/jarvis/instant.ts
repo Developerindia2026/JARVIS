@@ -23,7 +23,6 @@ async function openAndReply(url: string, newTab: boolean | undefined, reply: str
     console.warn('[browser] The page reported a problem:', problem);
     return 'Tab khol diya, lekin page theek se load nahi hua. Ek baar dekh lijiye, Sir.';
   }
-  if (how === 'untracked') return `${reply} Chrome control connected nahi hai, isliye alag tab mein khula.`;
   return how === 'focused' ? focusedReply : reply;
 }
 

@@ -67,6 +67,13 @@ const SITES: Record<string, [name: string, url: string]> = {
   shopify: ['Shopify', 'https://admin.shopify.com'],
 };
 
+/** Words that the tab title of a site contains: "mail.google.com" → ["Gmail", "google"] */
+export function siteNames(site: string): string[] {
+  const known = Object.values(SITES).filter(([, url]) => new URL(url).hostname.replace(/^www\./, '') === site);
+  const label = site.split('.').at(-2) ?? site;
+  return [...new Set([...known.map(([name]) => name), label])];
+}
+
 const FOLDERS: Record<string, KnownFolder> = {
   desktop: 'desktop',
   download: 'downloads',
@@ -103,7 +110,7 @@ export const SETTINGS_PAGES: Record<string, string> = {
 
 /** Chrome's hi-IN recogniser returns Devanagari, even for English words. */
 const HINDI_WORDS: Record<string, string> = {
-  ओके: 'okay', हे: 'hey', अरे: 'hey', हेलो: 'hello',
+  ओके: 'okay', हे: 'hey', हाय: 'hey', हाई: 'hey', अरे: 'hey', हेलो: 'hello',
   जार्विस: 'jarvis', जारविस: 'jarvis', जर्विस: 'jarvis', जार्विश: 'jarvis',
   यूट्यूब: 'youtube', युटुब: 'youtube', यूटयूब: 'youtube', यूट्यूूब: 'youtube',
   गूगल: 'google', क्रोम: 'chrome', जीमेल: 'gmail', गिटहब: 'github',
@@ -151,7 +158,7 @@ function words(text: string): string[] {
 export function normalizeCommand(text: string): string {
   return words(text)
     .join(' ')
-    .replace(/^(?:(?:ok|okay|hey|hi|hello|are|arre)\s+)?(?:jarvis|jarwis|jarvish)\b\s*/, '')
+    .replace(/^(?:(?:ok|okay|hey+|hye|hay|hy|hi+|hello|helo|hlo|are|arre|oye|suno|sun|yo)\s+)*(?:jarvis|jarwis|jarvish|jervis|jarves|javis)\b\s*/, '')
     .replace(/\s+jarvis$/, '')
     .trim();
 }
@@ -183,7 +190,11 @@ function parseSearch(text: string): InstantCommand | null {
   for (const [pattern, siteIndex, queryIndex, verbIndex] of forms) {
     const match = pattern.exec(body);
     if (!match) continue;
-    const query = match[queryIndex].replace(TRAILING, '').trim();
+    // "search this song kesariya on youtube": the name is there, so "this song" adds nothing
+    const query = match[queryIndex]
+      .replace(TRAILING, '')
+      .replace(/^(?:this|ye|yeh|the) (?:song|gaana|gana|video) (?=\S)/, '')
+      .trim();
     if (!query || hasSecondTask(query) || POINTS_BACK.test(query)) return null;
     const isSearch = /^(?:search|dhundo)$/.test(match[verbIndex]);
     if (match[siteIndex] === 'google') return isSearch ? { type: 'google_search', query } : null;

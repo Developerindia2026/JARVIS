@@ -28,6 +28,7 @@ import type { Report } from '@/lib/report';
 import type { ScheduleItem } from '@/lib/schedule/time';
 import FileUpload from './fileUpload';
 import { getGreeting } from '@/lib/greeting';
+import { isAgentEnabled } from '@/lib/device/client';
 import { askJarvis, type HistoryItem } from '@/lib/jarvisClient';
 // ============================================================
 // 2. STATIC DATA
@@ -308,6 +309,7 @@ export default function Dashboard() {
 
   // Show greeting and suggestions when there are no messages.
   const isEmpty = messages.length === 0;
+  const lastReply = messages.at(-1)?.role === 'assistant' ? messages.at(-1)!.text.replace(/[*`#]/g, '').slice(0, 200) : '';
 
   // Enable send button only when input has text and Jarvis is idle.
   const canSend = (input.trim().length > 0 || selectedFile !== null) && !isTyping;
@@ -496,8 +498,16 @@ export default function Dashboard() {
   // 6.2 FORM SUBMISSION
   // ----------------------------------------------------------
 
+  // Stays on top of other tabs and shows what Jarvis is doing. The browser allows it only
+  // during a click or key press, and only one window per press: without the PC agent
+  // that one is needed for the page the user may be asking for.
+  const showWidget = () => {
+    if (isAgentEnabled() || location.hostname === 'localhost') voiceRef.current?.showWidget();
+  };
+
   const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (canSend) showWidget();
     void sendMessage(input, selectedFile);
   };
 
@@ -625,7 +635,10 @@ export default function Dashboard() {
                       <button
                         key={suggestion.title}
                         type="button"
-                        onClick={() => sendMessage(suggestion.prompt)}
+                        onClick={() => {
+                          showWidget();
+                          void sendMessage(suggestion.prompt);
+                        }}
                         style={{ animationDelay: `${150 + index * 70}ms` }}
                         className="jv-in border border-cyan-400/20 border-l-2 border-l-cyan-400 bg-cyan-400/5 p-3 text-left transition hover:bg-cyan-400/15"
                       >
@@ -713,6 +726,7 @@ export default function Dashboard() {
                 ref={voiceRef}
                 busy={isTyping}
                 taskStatus={status}
+                lastReply={lastReply}
                 onPhaseChange={setPhase}
                 onSendMessage={sendVoiceMessage}
               />

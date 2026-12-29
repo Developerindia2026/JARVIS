@@ -34,7 +34,7 @@ export function parseTabs(text: string): Tab[] {
 }
 
 /** Name of the site, so that youtube.com, www.youtube.com and m.youtube.com are the same. */
-function siteOf(url: string): string | null {
+export function siteOf(url: string): string | null {
   if (!URL.canParse(url)) return null;
   const { protocol, hostname, pathname } = new URL(url);
   if (protocol !== 'http:' && protocol !== 'https:') return null;
@@ -52,10 +52,13 @@ function isHomePage(url: string): boolean {
   return pathname === '/' && !search && !hash;
 }
 
-const textOf = (result: ToolResult) =>
+export const textOf = (result: ToolResult) =>
   (Array.isArray(result.content) ? result.content : [])
     .map((part) => (part?.type === 'text' ? part.text : ''))
     .join('\n');
+
+/** Chrome took the tab away from the extension; the page itself is open. */
+export const isDetached = (problem?: string) => /page was closed before|detached the debugger/i.test(problem ?? '');
 
 /** Throws only when nothing was opened yet, so the caller may then safely try another way. */
 export async function openInTab(

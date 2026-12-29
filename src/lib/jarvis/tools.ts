@@ -25,6 +25,9 @@ export type TurnContext = {
 
 const MAX_READ_CHARS = 24_000;
 
+/** `Start-Process "https://..."` would open one more tab, and ask the user for it. */
+const OPENS_WEBSITE = /^\s*(?:start|start-process|saps|explorer|cmd|chrome|msedge)\b[^|;\n]*https?:\/\//i;
+
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 export function createComputerTools(turn: TurnContext): ToolSet {
@@ -59,21 +62,21 @@ export function createComputerTools(turn: TurnContext): ToolSet {
       }
     );
 
-  // A page the model opens twice in one turn gets one new tab
-  const openedInNewTab = new Set<string>();
+  // The model sometimes repeats a call; the page is opened once per message
+  const opened = new Set<string>();
   const openPage = async (input: string) => {
     const url = computer.webUrl(input);
-    const newTab = turn.newTabAllowed && !openedInNewTab.has(url);
-    openedInNewTab.add(url);
-    const { how, problem } = await openSite(url, newTab);
+    if (opened.has(url)) return `${url} is already open. Do not open it again.`;
+    const { how, problem, outside } = await openSite(url, turn.newTabAllowed);
+    opened.add(url);
     if (problem) return { tab: 'open', url, problem, note: 'The tab exists. Do not open it again.' };
     const done = {
       new: 'Opened in a new tab',
       reused: 'Opened in the tab that already had this site',
       focused: 'This site was already open; its tab is now in front',
-      untracked: 'Opened in the default browser',
     }[how];
-    return `${done}: ${url}. Done, do not open it again.`;
+    const note = outside ? ' The browser_* tools cannot see this tab; only if the user wants you to click or type there, call browser_navigate with this address first.' : '';
+    return `${done}: ${url}. Done, do not open it again.${note}`;
   };
 
   return {
@@ -294,6 +297,7 @@ export function createComputerTools(turn: TurnContext): ToolSet {
         folder: z.string().default('~').describe('Working folder'),
       }),
       execute: safely(async ({ command, folder }) => {
+        if (OPENS_WEBSITE.test(command)) return { error: 'Use open_website for web pages, not a command.' };
         const cwd = await policy.safePath(folder);
         return perform(true, `Command chalana hai (${cwd}):\n\`\`\`powershell\n${command}\n\`\`\``, async () => {
           const result = await computer.runPowerShell(command, { cwd, timeoutMs: 60_000 });

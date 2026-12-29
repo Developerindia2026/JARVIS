@@ -1,14 +1,15 @@
 /** Browser side of device calls: opens tabs, and passes the rest to the PC agent on this computer. */
 import { agentLauncher } from './setup';
-import { AGENT_URL, type AgentOp, type DeviceCall, type DeviceInfo, type DeviceOutcome, type ToolOutcome } from './protocol';
+import { AGENT_URL, AGENT_VERSION, type AgentOp, type DeviceCall, type DeviceInfo, type DeviceOutcome, type ToolOutcome } from './protocol';
 
 const ENABLED_KEY = 'jarvis-pc-agent';
 
 let connected = false;
 let pending = false;
+let outdated = false;
 
 /** Chrome asks for permission on the first contact, so only contact the agent after the user chose it. */
-function isEnabled(): boolean {
+export function isAgentEnabled(): boolean {
   try {
     return localStorage.getItem(ENABLED_KEY) === '1';
   } catch {
@@ -36,7 +37,9 @@ async function askAgent(op: AgentOp, payload: object = {}, signal?: AbortSignal)
 }
 
 async function ping(timeoutMs: number): Promise<boolean> {
-  connected = await askAgent('ping', {}, AbortSignal.timeout(timeoutMs)).then((outcome) => outcome.ok, () => false);
+  const outcome = await askAgent('ping', {}, AbortSignal.timeout(timeoutMs)).catch(() => null);
+  outdated = Boolean(outcome?.ok && (outcome.value as { version?: number }).version !== AGENT_VERSION);
+  connected = Boolean(outcome?.ok) && !outdated;
   return connected;
 }
 
@@ -52,6 +55,9 @@ export async function downloadAgent(): Promise<void> {
   setTimeout(() => URL.revokeObjectURL(link.href), 60_000);
 }
 
+/** An agent answers, but it was downloaded before the last update of the site. */
+export const isAgentOutdated = () => outdated;
+
 /** Called by a button. Waits long enough for the user to answer Chrome's question. */
 export async function connectAgent(): Promise<boolean> {
   if (!(await ping(60_000))) return false;
@@ -63,7 +69,7 @@ export async function connectAgent(): Promise<boolean> {
 
 /** True when the agent was connected before and answers now. */
 export async function isAgentConnected(): Promise<boolean> {
-  return isEnabled() ? ping(1_500) : false;
+  return isAgentEnabled() ? ping(1_500) : false;
 }
 
 export async function deviceInfo(): Promise<DeviceInfo> {

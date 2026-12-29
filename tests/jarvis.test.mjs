@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { parseConfirmation, parseInstantCommand } from '../src/lib/jarvis/commands.ts';
-import { openInTab, parseTabs, wantsNewTab } from '../src/lib/mcp/tabs.ts';
+import { parseConfirmation, parseInstantCommand, siteNames } from '../src/lib/jarvis/commands.ts';
+import { isDetached, openInTab, parseTabs, wantsNewTab } from '../src/lib/mcp/tabs.ts';
 import * as policy from '../src/lib/jarvis/policy.ts';
 import { announcement, fromIst, nextOccurrence, toIst } from '../src/lib/schedule/time.ts';
 import { parseNewsFeed } from '../src/lib/jarvis/news.ts';
@@ -18,6 +18,9 @@ const short = (text) => {
 
 test('instant commands', () => {
   const cases = {
+    'hye jarvis open youtube': 'open_site:https://www.youtube.com',
+    'hii jarvis youtube kholo': 'open_site:https://www.youtube.com',
+    'now search this song kesariya on youtube': 'youtube_search:kesariya',
     'okay jarvis jra youtube open krna': 'open_site:https://www.youtube.com',
     'ओके जार्विस ज़रा यूट्यूब ओपन करना': 'open_site:https://www.youtube.com',
     'यूट्यूब खोलो': 'open_site:https://www.youtube.com',
@@ -225,6 +228,13 @@ test('one tab per site', async () => {
 
   await openInTab(chrome.call, video, { newTab: true });
   assert.equal(chrome.tabs.length, 3, 'a new tab when asked for');
+});
+
+test('sites and tabs that Chrome took away', () => {
+  assert.deepEqual(siteNames('youtube.com'), ['YouTube', 'youtube']);
+  assert.deepEqual(siteNames('mail.google.com'), ['Gmail', 'google']);
+  assert.ok(isDetached('No open tabs. The page was closed before a snapshot could be captured.'));
+  assert.ok(!isDetached('net::ERR_NAME_NOT_RESOLVED') && !isDetached(undefined));
 });
 
 test('a slow or broken page never opens a second tab', async () => {

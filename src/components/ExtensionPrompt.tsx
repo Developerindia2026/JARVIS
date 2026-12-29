@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { Check, Download, ExternalLink, Puzzle, X } from 'lucide-react';
-import { connectAgent, downloadAgent, isAgentConnected } from '@/lib/device/client';
+import { connectAgent, downloadAgent, isAgentConnected, isAgentOutdated } from '@/lib/device/client';
 import { EXTENSION_STORE_URL, type ExtensionState } from '@/lib/mcp/extension';
 
 const LATER_KEY = 'jarvis-extension-later';
@@ -42,6 +42,7 @@ export default function ExtensionPrompt() {
   const [connecting, setConnecting] = useState(false);
   const [connectFailed, setConnectFailed] = useState(false);
   const [downloadFailed, setDownloadFailed] = useState(false);
+  const [outdated, setOutdated] = useState(false);
   const [wrongBrowser, setWrongBrowser] = useState(false);
   const dialogRef = useRef<HTMLDialogElement>(null);
   const installRef = useRef<HTMLAnchorElement>(null);
@@ -60,6 +61,7 @@ export default function ExtensionPrompt() {
         const connected = answer === 'unknown' && (await isAgentConnected());
         if (stopped) return;
         setState(connected ? 'installed' : answer);
+        setOutdated(isAgentOutdated());
         if (first) {
           first = false;
           setWrongBrowser(!/Chrome\//.test(navigator.userAgent) || /Edg\/|OPR\//.test(navigator.userAgent));
@@ -114,6 +116,7 @@ export default function ExtensionPrompt() {
     setConnectFailed(false);
     const connected = await connectAgent();
     setConnecting(false);
+    setOutdated(isAgentOutdated());
     if (connected) setState('installed');
     else setConnectFailed(true);
   };
@@ -170,6 +173,11 @@ export default function ExtensionPrompt() {
 
             {!installed && (
               <>
+                {hosted && outdated && (
+                  <p role="alert" className="mt-4 border-l-2 border-amber-400 bg-amber-400/10 p-3 text-sm text-amber-100">
+                    Aapka PC Agent purana hai. Neeche se naya download karke chalao; purana apne aap band ho jayega.
+                  </p>
+                )}
                 {wrongBrowser && (
                   <p className="mt-4 border-l-2 border-amber-400 bg-amber-400/10 p-3 text-sm text-amber-100">
                     Jarvis sirf Google Chrome control karta hai. Ye page Chrome mein kholo.
@@ -233,9 +241,9 @@ export default function ExtensionPrompt() {
                       >
                         {connecting ? 'Connect ho raha hai...' : 'Connect karo'}
                       </button>
-                      {connectFailed && (
+                      {connectFailed && !outdated && (
                         <p role="alert" className="border-l-2 border-amber-400 bg-amber-400/10 p-3 text-sm text-amber-100">
-                          Agent nahi mila. Dekho ki uski window khuli hai, aur Chrome ki site settings mein local network ya apps ki permission Allow hai.
+                          Agent nahi mila. Dekho ki uski window khuli hai aur wo isi site se download hua hai, aur Chrome ki site settings mein local network ya apps ki permission Allow hai.
                         </p>
                       )}
                     </>

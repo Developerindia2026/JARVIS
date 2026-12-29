@@ -9,7 +9,7 @@ import test from 'node:test';
 import { agentLauncher } from '../src/lib/device/setup.ts';
 
 const SITE = 'https://jarvis.example.com';
-const PORT = 47615;
+const PORT = 47616;
 
 /** Plain http, because fetch does not allow setting Host and Origin. */
 function ask(body, headers = {}, method = 'POST') {
@@ -43,7 +43,7 @@ test('PC agent', async (t) => {
   await fs.writeFile(path.join(home, 'jarvis-pc-agent (1).cmd'), agentLauncher(SITE, agentCode));
   const agent = spawn('cmd.exe', ['/d', '/c', '.\\jarvis-pc-agent (1).cmd'], {
     cwd: home,
-    env: { ...process.env, USERPROFILE: home, HOME: home },
+    env: { ...process.env, USERPROFILE: home, HOME: home, JARVIS_AGENT_PORT: String(PORT) },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   t.after(async () => {
@@ -102,6 +102,12 @@ test('PC agent', async (t) => {
     assert.match(done.json.value.result, /Exit code 0/);
     await fs.access(file);
     assert.equal((await ask({ op: 'confirm', payload: { decision: 'yes' } })).json.value, null);
+  });
+
+  await t.test('websites are not opened with a command', async () => {
+    const answer = await tool('w', 'run_command', { command: 'Start-Process "https://www.youtube.com"', folder: '~' });
+    assert.match(answer.value.result.error, /open_website/);
+    assert.equal(answer.value.confirmation, null);
   });
 
   await t.test('after untrusted text even harmless actions wait', async () => {

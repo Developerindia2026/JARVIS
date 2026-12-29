@@ -8,6 +8,9 @@
 export const AGENT_PORT = 47615;
 export const AGENT_URL = `http://127.0.0.1:${AGENT_PORT}/`;
 
+/** Increase it when src/agent or the code it uses changes: the page then asks for a new download. */
+export const AGENT_VERSION = 2;
+
 export type AgentOp = 'ping' | 'status' | 'instant' | 'browser_tools' | 'tool' | 'confirm';
 export type DeviceOp = AgentOp | 'open';
 

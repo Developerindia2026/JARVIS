@@ -44,6 +44,7 @@ const shared = globalThis as typeof globalThis & {
   _jarvisBrowser?: Promise<Connection> | null;
   _jarvisConnection?: Connection | null;
   _jarvisBrowserUsedAt?: number;
+  _jarvisChromeReady?: boolean;
 };
 
 export class BrowserUnavailableError extends Error {
@@ -53,6 +54,11 @@ export class BrowserUnavailableError extends Error {
 /** True while the user is in the middle of a browser task ("ab pehle wale pe click karo"). */
 export function browserUsedRecently(): boolean {
   return Date.now() - (shared._jarvisBrowserUsedAt ?? 0) < 5 * 60_000;
+}
+
+/** Has the user's Chrome answered through this connection? Before that, the first call opens an "Allow" page. */
+export function isChromeConnected(): boolean {
+  return Boolean(shared._jarvisConnection && shared._jarvisChromeReady);
 }
 
 function serverUrl(): URL {
@@ -147,6 +153,7 @@ function forget(connection: Connection): void {
   // A late error of an old connection must not drop the new one
   if (shared._jarvisConnection !== connection) return;
   shared._jarvisConnection = null;
+  shared._jarvisChromeReady = false;
   shared._jarvisBrowser = null;
   void connection.client.close().catch(() => {});
 }
@@ -173,7 +180,12 @@ async function connect(): Promise<Connection> {
         execute: async (input: never, options: never) => {
           shared._jarvisBrowserUsedAt = Date.now();
           try {
-            return shorten(await execute(input, options));
+            const result = (await execute(input, options)) as { isError?: boolean };
+            if (!result?.isError) shared._jarvisChromeReady = true;
+            else if (/extension|browser has been closed/i.test(JSON.stringify(result)) && !/detached the debugger/.test(JSON.stringify(result))) {
+              shared._jarvisChromeReady = false;
+            }
+            return shorten(result);
           } catch (error) {
             // The session ended (the server was closed): reconnect next time. A cancelled
             // request is no reason: reconnecting loses the tabs and opens an "Allow" page.

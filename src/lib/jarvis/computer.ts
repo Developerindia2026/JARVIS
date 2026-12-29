@@ -14,7 +14,7 @@ export function childEnv(extra: Record<string, string> = {}): NodeJS.ProcessEnv 
   return { ...clean, ...extra } as NodeJS.ProcessEnv;
 }
 
-function system32(...parts: string[]): string {
+export function system32(...parts: string[]): string {
   return path.join(/*turbopackIgnore: true*/ process.env.SystemRoot ?? 'C:\\Windows', ...parts);
 }
 

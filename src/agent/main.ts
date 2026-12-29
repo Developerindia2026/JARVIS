@@ -6,18 +6,22 @@
  * Built into public/jarvis-agent.cjs by scripts/build-agent.mjs.
  */
 import './workspace';
+import './log';
 import http from 'node:http';
 import { asSchema, type ToolSet } from 'ai';
 import type { z } from 'zod';
-import { AGENT_PORT, type AgentOp, type ApprovedAction, type DeviceOutcome, type RemoteToolInfo, type ToolOutcome } from '@/lib/device/protocol';
+import { AGENT_VERSION, type AgentOp, type ApprovedAction, type DeviceOutcome, type RemoteToolInfo, type ToolOutcome } from '@/lib/device/protocol';
 import { parseInstantCommand } from '@/lib/jarvis/commands';
+import { prepareTabs } from '@/lib/jarvis/chromeTabs';
 import { loadApps } from '@/lib/jarvis/computer';
 import { takePending } from '@/lib/jarvis/confirmations';
 import { runInstantCommand } from '@/lib/jarvis/instant';
 import { systemStatus } from '@/lib/jarvis/status';
 import { createComputerTools, type TurnContext } from '@/lib/jarvis/tools';
 import { getBrowserTools } from '@/lib/mcp/playWright';
-import { isAllowed, readSite } from './guard';
+import { isAllowed, PORT, readSite } from './guard';
+import { LOG_FILE, show } from './log';
+import { stopOlderAgent } from './replace';
 
 const USER = 'this-computer';
 const MAX_BODY = 1_000_000;
@@ -80,7 +84,7 @@ async function confirm(payload: Payload): Promise<ApprovedAction | null> {
 }
 
 const OPS: Record<AgentOp, (payload: Payload) => Promise<unknown>> = {
-  ping: async () => ({ platform: process.platform }),
+  ping: async () => ({ version: AGENT_VERSION }),
   status: systemStatus,
   instant: async ({ message }) => {
     const command = parseInstantCommand(String(message));
@@ -110,7 +114,7 @@ async function readBody(request: http.IncomingMessage): Promise<{ op?: unknown; 
 
 const site = readSite(process.argv[2]);
 if (!site) {
-  console.error('Usage: node jarvis-agent.cjs https://your-jarvis-site.com');
+  show('Usage: node jarvis-agent.cjs https://your-jarvis-site.com');
   process.exit(1);
 }
 
@@ -146,12 +150,28 @@ const server = http.createServer(async (request, response) => {
   response.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(outcome));
 });
 
-server.on('error', (error: NodeJS.ErrnoException) => {
-  console.error(error.code === 'EADDRINUSE' ? 'Jarvis PC Agent is already running in another window.' : error);
+let replaced = false;
+server.on('error', async (error: NodeJS.ErrnoException) => {
+  // Usually an older version in a forgotten window
+  if (error.code === 'EADDRINUSE' && !replaced) {
+    replaced = true;
+    if (await stopOlderAgent().catch(() => false)) {
+      show('The older Jarvis PC Agent was stopped.');
+      setTimeout(() => server.listen(PORT, '127.0.0.1'), 500);
+      return;
+    }
+  }
+  show(error.code === 'EADDRINUSE' ? `Another program uses port ${PORT}.` : String(error));
   process.exit(1);
 });
-server.listen(AGENT_PORT, '127.0.0.1', () => {
-  console.log(`Jarvis PC Agent is running for ${site}`);
-  console.log('Keep this window open. Close it to stop Jarvis from controlling this computer.');
-  if (process.platform === 'win32') void loadApps().catch(() => {});
+server.on('listening', () => {
+  show(`Jarvis PC Agent is running for ${site}`);
+  show('Keep this window open. Close it to stop Jarvis from controlling this computer.');
+  show(`Log: ${LOG_FILE}`);
+  if (process.platform !== 'win32') return;
+  // Everything slow happens now, not at the first command. This does not open anything in Chrome.
+  prepareTabs();
+  void loadApps().catch(() => {});
+  void getBrowserTools().catch(() => {});
 });
+server.listen(PORT, '127.0.0.1');

@@ -22,11 +22,13 @@ type WidgetProps = {
   /** What the user said, what Jarvis is doing, or what it is saying */
   text: string;
   error: string;
+  /** The microphone is on */
+  active: boolean;
   onToggle: () => void;
 };
 
 const LABEL: Record<WidgetPhase, string> = {
-  off: 'Mic band hai',
+  off: 'Taiyaar hoon',
   listening: 'Sun raha hoon',
   processing: 'Kaam kar raha hoon',
   speaking: 'Bol raha hoon',
@@ -59,9 +61,9 @@ const STYLES = `
   @media (prefers-reduced-motion: reduce) { * { animation: none !important; } }
 `;
 
-export default function JarvisWidget({ target, phase, text, error, onToggle }: WidgetProps) {
+export default function JarvisWidget({ target, phase, text, error, active, onToggle }: WidgetProps) {
   if (!target) return null;
-  const isOn = phase !== 'off';
+  const isOn = active;
   return createPortal(
     <>
       <style>{STYLES}</style>

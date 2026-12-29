@@ -45,7 +45,7 @@ const PAGE_RULES = `BROWSER:
 - You cannot click or type in pages, or control apps, files, volume or anything else on the computer: that needs the Jarvis PC Agent, which the user connects with the puzzle button at the top. Say so if asked.`;
 
 const BROWSER_RULES = `BROWSER CONTROL:
-- open_website opens a site and play_youtube plays a song or video. Both reuse the tab that already has the site. Call each once per site and never repeat a successful call.
+- open_website opens a site and play_youtube plays a song or video. Both reuse the tab that already has the site. Call each once per site and never repeat a successful call. To search on a site, call open_website with its search URL, e.g. https://www.youtube.com/results?search_query=...
 - The browser_* tools control the user's own Chrome, in the current tab: use them to click, type, read and follow links there. Use browser_navigate only to continue inside the current tab's task, never to open another site the user asked for.
 - Results of navigating and clicking do not show the page. Call browser_snapshot to read it and to get the element refs you click or type into; take a new one after the page changes.
 - Prefer opening a search or result URL directly over typing into a search box. Stop as soon as the task is done.

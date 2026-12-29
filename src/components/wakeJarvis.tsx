@@ -9,6 +9,8 @@ import JarvisWidget, { useJarvisWidget, type WidgetPhase } from './JarvisWidget'
 export type VoiceHandle = {
   /** Speaks a reminder, also while the microphone is off. False: the browser blocks sound. */
   announce: (text: string) => boolean;
+  /** Opens the floating widget. Call it directly from a click or key press. */
+  showWidget: () => void;
 };
 
 type VoiceProps = {
@@ -17,6 +19,8 @@ type VoiceProps = {
   busy: boolean;
   /** Current step, e.g. "File padh raha hoon" */
   taskStatus: string;
+  /** The latest reply, for the widget while the microphone is off */
+  lastReply: string;
   onPhaseChange: (phase: WidgetPhase) => void;
   /** Calls onText with each piece of the reply; resolves when the reply is complete. */
   onSendMessage: (text: string, onText: (text: string) => void) => Promise<string | null>;
@@ -56,7 +60,7 @@ const RESTART_DELAY_MS = 250;
 // Chrome has already waited for a pause before it marks a sentence as final
 const TRANSCRIPT_PAUSE_MS = 500;
 
-export default function JarvisVoice({ ref, busy, taskStatus, onPhaseChange, onSendMessage }: VoiceProps) {
+export default function JarvisVoice({ ref, busy, taskStatus, lastReply, onPhaseChange, onSendMessage }: VoiceProps) {
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
   const activeRef = useRef(false);
   const processingRef = useRef(false);
@@ -277,7 +281,8 @@ export default function JarvisVoice({ ref, busy, taskStatus, onPhaseChange, onSe
   // Loading takes a few seconds, so start before the first word is needed
   useEffect(() => player.warmUp(), [player]);
 
-  useImperativeHandle(ref, () => ({ announce }), [announce]);
+  const { open: openWidget } = widget;
+  useImperativeHandle(ref, () => ({ announce, showWidget: () => void openWidget() }), [announce, openWidget]);
 
   const stopJarvis = useCallback(() => {
     // Invalidate async callbacks before aborting recognition or TTS.
@@ -500,7 +505,7 @@ export default function JarvisVoice({ ref, busy, taskStatus, onPhaseChange, onSe
   useEffect(() => onPhaseChange(phase), [onPhaseChange, phase]);
 
   const widgetText = {
-    off: 'Mic button dabao aur boliye.',
+    off: lastReply || 'Mic button dabao aur boliye.',
     listening: heard || 'Boliye, Sir...',
     processing: [heard && `"${heard}"`, taskStatus].filter(Boolean).join(' · '),
     speaking: saying || 'Jawab de raha hoon...',
@@ -524,10 +529,11 @@ export default function JarvisVoice({ ref, busy, taskStatus, onPhaseChange, onSe
         phase={phase}
         text={widgetText}
         error={error}
+        active={isActive}
         onToggle={isActive ? stopJarvis : startJarvis}
       />
 
-      {isActive && !widget.target && (
+      {!widget.target && (
         <button
           type="button"
           onClick={() => void widget.open()}
