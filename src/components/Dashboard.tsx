@@ -19,7 +19,7 @@ import axios from 'axios';
 import JarvisVoice, { type VoiceHandle } from './wakeJarvis';
 import Scheduler from './Scheduler';
 import ExtensionPrompt from './ExtensionPrompt';
-import { ArrowUp, FileText, LogOut, Plus, UserRound } from 'lucide-react';
+import { ArrowUp, ExternalLink, FileText, LogOut, Plus, UserRound } from 'lucide-react';
 import type { WidgetPhase } from './JarvisWidget';
 import HudCore from './hud/HudCore';
 import { LeftPanels, RightPanels, type LogEntry } from './hud/HudPanels';
@@ -70,6 +70,8 @@ type Message = {
   role: 'user' | 'assistant';
   text: string;
   report?: Report;
+  /** A page the browser did not open by itself */
+  link?: string;
 };
 
 // Render common Markdown patterns without adding another package.
@@ -351,15 +353,16 @@ export default function Dashboard() {
       const replyId = crypto.randomUUID();
       let reply = '';
       let report: Report | undefined;
+      let link: string | undefined;
 
       // Adds the reply bubble on the first piece, then keeps updating it
       const showReply = (replyText: string) =>
         setMessages((previous) =>
           previous.some((message) => message.id === replyId)
             ? previous.map((message) =>
-                message.id === replyId ? { ...message, text: replyText, report } : message
+                message.id === replyId ? { ...message, text: replyText, report, link } : message
               )
-            : [...previous, { id: replyId, role: 'assistant', text: replyText, report }]
+            : [...previous, { id: replyId, role: 'assistant', text: replyText, report, link }]
         );
 
       setMessages((previous) => [
@@ -409,6 +412,11 @@ export default function Dashboard() {
             report = value;
             showReply(reply);
             setOpenReport(value);
+          },
+          onBlocked: (url) => {
+            if (chatId !== chatIdRef.current) return;
+            link = url;
+            showReply(reply);
           },
           onText: (piece) => {
             if (chatId !== chatIdRef.current) return;
@@ -639,6 +647,17 @@ export default function Dashboard() {
                     ) : (
                       <div key={message.id} className="jv-in min-w-0 border-l-2 border-cyan-400 bg-[#04131a]/90 px-4 py-3 sm:max-w-[88%] sm:px-5 sm:py-4">
                         {message.text && <FormattedMessage text={message.text} />}
+                        {message.link && (
+                          <a
+                            href={message.link}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="mt-3 flex w-fit max-w-full items-center gap-2 border border-cyan-400/40 px-3 py-2 text-sm text-cyan-300 transition hover:bg-cyan-400/15"
+                          >
+                            <ExternalLink size={16} className="shrink-0" />
+                            <span className="truncate">{new URL(message.link).hostname} kholo</span>
+                          </a>
+                        )}
                         {message.report && (
                           <button
                             type="button"

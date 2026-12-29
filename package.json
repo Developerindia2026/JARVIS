@@ -3,13 +3,14 @@
   "version": "0.1.0",
   "private": true,
   "scripts": {
+    "build:agent": "node scripts/build-agent.mjs",
     "predev": "node scripts/download-tts-model.mjs",
     "dev": "next dev -H 127.0.0.1",
-    "prebuild": "node scripts/download-tts-model.mjs",
+    "prebuild": "node scripts/download-tts-model.mjs && npm run build:agent",
     "build": "next build && node scripts/check-trace.mjs",
     "start": "next start -H 127.0.0.1",
     "lint": "eslint",
-    "test": "node --test tests/jarvis.test.mjs"
+    "test": "npm run build:agent && node --test tests/jarvis.test.mjs tests/device.test.mjs"
   },
   "dependencies": {
     "@ai-sdk/google": "^4.0.137",
@@ -52,6 +53,7 @@
     "@types/react-dom": "^19",
     "babel-plugin-react-compiler": "1.0.0",
     "electron": "^45.7.0",
+    "esbuild": "^0.28.2",
     "eslint": "^10",
     "eslint-config-next": "16.5.0",
     "tailwindcss": "4.3.3",

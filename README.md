@@ -10,9 +10,19 @@ npm test        # command parser, safety rules and speech
 - **Instant commands** ("okay jarvis, youtube kholo") run without the AI model: `src/lib/jarvis/commands.ts`
 - **Everything else** goes to the AI model with computer and browser tools: `src/lib/jarvis/agent.ts`, `tools.ts`
 - **Calendar and alarms**: `src/lib/schedule/`. `clock.ts` runs inside the server and speaks through the open tab, or directly through the speakers when no tab is open
-- **Extension popup**: `src/components/ExtensionPrompt.tsx` asks for the Playwright Extension when it is missing. On this computer the server checks Chrome; on a remote server the user confirms it, and browser control is not available there
+- **Extension popup**: `src/components/ExtensionPrompt.tsx` asks for the Playwright Extension when it is missing. On a hosted site it also connects the PC agent
 - **Safety rules** (what needs a "haan", what is never allowed): `src/lib/jarvis/policy.ts`
 - Old versions of files that Jarvis changes are kept in `%USERPROFILE%\.jarvis\backups`
+
+## On a hosted site (Vercel)
+
+A hosted server cannot reach the computer of the user, so it sends actions through the open page (`src/lib/device/`):
+
+- **Without any setup** the page itself opens websites, YouTube and searches. Chrome blocks tabs that open without a click (voice commands), so allow pop-ups for the site once; until then Jarvis shows a button
+- **With the Jarvis PC Agent** everything works as on a local server: clicking and typing in Chrome, apps, files, volume, power. The user downloads a small file from the puzzle button, opens it (needs Windows and Node.js) and presses "Connect karo"
+- The agent (`src/agent/`, built by `npm run build:agent`) only listens on 127.0.0.1, only accepts the site it was downloaded from, and applies `policy.ts` on the user's computer. Whoever controls the site can control connected computers, so protect the Vercel and GitHub accounts
+- `JARVIS_COMPUTER_ACCESS=off` on the server also turns the agent off for this site
+- Reminders are checked while a Jarvis tab is open
 
 Optional `.env` settings:
 

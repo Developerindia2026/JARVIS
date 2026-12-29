@@ -1,7 +1,10 @@
 import { isComputerAccessAllowed } from '@/lib/jarvis/policy';
-import { rememberLocalUser } from '@/lib/schedule/clock';
+import { rememberLocalUser, startClock } from '@/lib/schedule/clock';
 import { addTab, type ScheduleEvent } from '@/lib/schedule/notifier';
 import { getSession } from '@/lib/session';
+
+// Then the page connects again by itself
+export const maxDuration = 300;
 
 /** Server-sent events. A push also reaches background tabs, whose timers Chrome slows down. */
 export async function GET(request: Request) {
@@ -11,6 +14,9 @@ export async function GET(request: Request) {
   if (isComputerAccessAllowed(request, session.email)) {
     await rememberLocalUser(session.id).catch((error) => console.error('[schedules] Could not remember user:', error));
   }
+
+  // Vercel has no server start (instrumentation.ts), but it runs as long as this stream is open
+  if (process.env.VERCEL) startClock();
 
   const encoder = new TextEncoder();
   let stop = () => {};

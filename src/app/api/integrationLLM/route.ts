@@ -1,4 +1,6 @@
 import type { ModelMessage } from 'ai';
+import type { ApprovedAction, DeviceCall } from '@/lib/device/protocol';
+import { createDevice, readDeviceInfo, runRemoteCommand, type Device } from '@/lib/device/server';
 import { runAgent, type AgentEvent } from '@/lib/jarvis/agent';
 import { parseConfirmation, parseInstantCommand } from '@/lib/jarvis/commands';
 import { loadApps } from '@/lib/jarvis/computer';
@@ -12,11 +14,12 @@ import { retrieveContext } from '@/lib/vector/retrieve';
 
 /**
  * POST /api/integrationLLM
- * Body:   { message, history?: { role, text }[], documentId?, voice? }
+ * Body:   { message, history?: { role, text }[], documentId?, voice?, device? }
  * Answer: one JSON object per line, sent as soon as it is known:
  *   {"type":"status","text":"..."}   what Jarvis is doing
  *   {"type":"text","text":"..."}     next piece of the reply
  *   {"type":"report","report":{...}} popup with news or a report
+ *   {"type":"call",...}              action for the user's browser or PC (lib/device)
  *   {"type":"error","text":"..."}
  *
  * Order: waiting confirmation → instant command (no AI) → AI model with tools.
@@ -76,7 +79,7 @@ export async function POST(request: Request) {
   const stopped = new AbortController();
   const signal = AbortSignal.any([request.signal, stopped.signal]);
 
-  async function* answer(): AsyncGenerator<AgentEvent> {
+  async function* answer(device: Device | null): AsyncGenerator<AgentEvent> {
     const turn: TurnContext = {
       userId: session!.id,
       sawUntrustedContent: false,
@@ -86,6 +89,12 @@ export async function POST(request: Request) {
     };
     let prompt = message;
     let approvedResult = '';
+    const continueWith = ({ summary, result }: ApprovedAction) => {
+      approvedResult = result;
+      // Command output may contain text written by others
+      turn.sawUntrustedContent = true;
+      prompt = `I approved this action: ${summary}\n\nIt has already run. Result:\n${result}\n\nTell me the outcome briefly. Continue only if my original request has steps left.`;
+    };
 
     if (computerAllowed) {
       // Read the list of installed apps in the background, ready for "X kholo"
@@ -100,14 +109,26 @@ export async function POST(request: Request) {
       }
       if (pending && decision === 'yes') {
         yield { type: 'status', text: 'Kaam kar raha hoon' };
-        try {
-          approvedResult = await pending.run();
-        } catch (error) {
-          approvedResult = `Failed: ${error instanceof Error ? error.message : String(error)}`;
+        const result = await pending
+          .run()
+          .catch((error) => `Failed: ${error instanceof Error ? error.message : String(error)}`);
+        continueWith({ summary: pending.summary, result });
+      }
+    } else if (device?.pending) {
+      // The action waits in the PC agent; any other message drops it
+      const decision = documentId ? null : parseConfirmation(message);
+      if (decision === 'yes') yield { type: 'status', text: 'Kaam kar raha hoon' };
+      const approved = await device.call<ApprovedAction | null>('confirm', { decision });
+      if (decision === 'no') {
+        yield { type: 'text', text: 'Theek hai Sir, cancel kar diya.' };
+        return;
+      }
+      if (decision === 'yes') {
+        if (!approved) {
+          yield { type: 'text', text: 'Wo request purani ho gayi thi, Sir. Kuch nahi kiya; dobara boliye.' };
+          return;
         }
-        // Command output may contain text written by others
-        turn.sawUntrustedContent = true;
-        prompt = `I approved this action: ${pending.summary}\n\nIt has already run. Result:\n${approvedResult}\n\nTell me the outcome briefly. Continue only if my original request has steps left.`;
+        continueWith(approved);
       }
     }
 
@@ -115,7 +136,10 @@ export async function POST(request: Request) {
       const command = parseInstantCommand(message);
       const reply =
         command &&
-        (await runInstantCommand(command, computerAllowed).catch((error) => {
+        (await (device && command.type !== 'time' && command.type !== 'date'
+          ? runRemoteCommand(command, message, device)
+          : runInstantCommand(command, computerAllowed)
+        ).catch((error) => {
           console.error('[jarvis] Instant command failed, asking the AI model:', error);
           return null;
         }));
@@ -137,7 +161,7 @@ export async function POST(request: Request) {
     }
 
     try {
-      yield* runAgent({ message: prompt, history, documentContext, computerAllowed, voice, turn, signal });
+      yield* runAgent({ message: prompt, history, documentContext, computerAllowed, device, voice, turn, signal });
     } catch (error) {
       if (!approvedResult) throw error;
       // The action did run, so its result must not get lost
@@ -148,11 +172,12 @@ export async function POST(request: Request) {
   const encoder = new TextEncoder();
   const stream = new ReadableStream<Uint8Array>({
     async start(controller) {
-      const send = (event: AgentEvent | { type: 'error'; text: string }) => {
+      const send = (event: AgentEvent | DeviceCall | { type: 'error'; text: string }) => {
         if (!signal.aborted) controller.enqueue(encoder.encode(`${JSON.stringify(event)}\n`));
       };
+      const device = computerAllowed ? null : createDevice(readDeviceInfo(body.device), session.id, send, signal);
       try {
-        for await (const event of answer()) send(event);
+        for await (const event of answer(device)) send(event);
       } catch (error) {
         console.error('[jarvis] Request failed:', error);
         send({ type: 'error', text: describeError(error) });

@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState, type ReactNode } from 'react';
+import { agentStatus } from '@/lib/device/client';
 import { formatWhen, type ScheduleItem } from '@/lib/schedule/time';
 
 type Status = {
@@ -70,7 +71,10 @@ export function LeftPanels() {
       if (document.hidden || !window.matchMedia('(min-width: 1280px)').matches) return;
       try {
         const response = await fetch('/api/status');
-        if (response.ok) setStatus(await response.json());
+        if (!response.ok) return;
+        const server = (await response.json()) as Status;
+        // On a hosted server only the PC agent knows this computer
+        setStatus(server.available ? server : await agentStatus<Status>());
       } catch {
         // Shown again after the next successful request
       }

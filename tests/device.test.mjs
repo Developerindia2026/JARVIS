@@ -1,0 +1,108 @@
+// The PC agent and its rules. Needs public/jarvis-agent.cjs, which `npm test` builds first.
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import fs from 'node:fs/promises';
+import http from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+import { agentLauncher } from '../src/lib/device/setup.ts';
+
+const SITE = 'https://jarvis.example.com';
+const PORT = 47615;
+
+/** Plain http, because fetch does not allow setting Host and Origin. */
+function ask(body, headers = {}, method = 'POST') {
+  return new Promise((resolve, reject) => {
+    const request = http.request(
+      { host: '127.0.0.1', port: PORT, method, headers: { origin: SITE, 'content-type': 'application/json', ...headers } },
+      (response) => {
+        let text = '';
+        response.on('data', (chunk) => (text += chunk));
+        response.on('end', () => resolve({ status: response.statusCode, headers: response.headers, json: text ? JSON.parse(text) : null }));
+      }
+    );
+    request.on('error', reject);
+    request.end(method === 'POST' ? JSON.stringify(body) : undefined);
+  });
+}
+
+test('the launcher only accepts a plain site address', () => {
+  assert.match(agentLauncher(SITE), /jarvis-agent\.cjs" "https:\/\/jarvis\.example\.com"\r\n/);
+  for (const bad of ['https://a.com" & calc & "', 'https://a.com/%PATH%', 'ftp://a.com', 'https://']) assert.equal(agentLauncher(bad), null, bad);
+});
+
+test('PC agent', async (t) => {
+  // A home folder of its own, so the test does not touch real files
+  const home = await fs.mkdtemp(path.join(os.tmpdir(), 'jarvis-agent-test-'));
+  const agent = spawn(process.execPath, [path.resolve('public/jarvis-agent.cjs'), SITE], {
+    env: { ...process.env, USERPROFILE: home, HOME: home },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  t.after(async () => {
+    const closed = new Promise((resolve) => agent.once('close', resolve));
+    agent.kill();
+    await closed;
+    await fs.rm(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  });
+  await new Promise((resolve, reject) => {
+    let log = '';
+    const read = (chunk) => {
+      log += chunk;
+      if (log.includes('is running for')) resolve();
+    };
+    agent.stdout.on('data', read);
+    agent.stderr.on('data', read);
+    agent.once('exit', () => reject(new Error(`The agent stopped: ${log}`)));
+  });
+
+  const tool = (turnId, name, input, extra = {}) => ask({ op: 'tool', payload: { turnId, name, input, ...extra } }).then(({ json }) => json);
+
+  await t.test('only its own site may use it', async () => {
+    assert.equal((await ask({ op: 'ping' }, { origin: 'https://evil.example' })).status, 403);
+    assert.equal((await ask({ op: 'ping' }, { host: `evil.example:${PORT}` })).status, 403);
+    assert.equal((await ask({ op: 'ping' }, { 'content-type': 'text/plain' })).status, 405);
+    const preflight = await ask(null, {}, 'OPTIONS');
+    assert.equal(preflight.status, 204);
+    assert.equal(preflight.headers['access-control-allow-origin'], SITE);
+    assert.equal((await ask({ op: 'ping' })).json.ok, true);
+    assert.equal((await ask({ op: 'constructor' })).json.ok, false);
+  });
+
+  await t.test('files, and the rules for them', async () => {
+    const saved = await tool('1', 'write_file', { path: 'note.txt', content: 'hello' });
+    assert.match(saved.value.result, /^Saved/);
+    assert.equal((await tool('1', 'read_file', { path: 'note.txt' })).value.result.text, 'hello');
+    assert.match((await tool('1', 'read_file', { path: '.env' })).value.result.error, /passwords or keys/);
+    assert.equal((await tool('1', 'read_file', {})).ok, false, 'input is checked');
+  });
+
+  await t.test('risky actions wait for a yes, and run once', async () => {
+    const file = path.join(home, '.jarvis', 'workspace', 'made.txt');
+    const command = { command: `Set-Content -LiteralPath '${file}' -Value ok`, folder: '~' };
+    const asked = await tool('2', 'run_command', command);
+    assert.match(asked.value.confirmation, /Command chalana hai/);
+    await assert.rejects(fs.access(file));
+
+    assert.equal((await ask({ op: 'confirm', payload: { decision: 'no' } })).json.value, null);
+    assert.equal((await ask({ op: 'confirm', payload: { decision: 'yes' } })).json.value, null, 'a refused action is gone');
+
+    await tool('3', 'run_command', command);
+    const done = await ask({ op: 'confirm', payload: { decision: 'yes' } });
+    assert.match(done.json.value.result, /Exit code 0/);
+    await fs.access(file);
+    assert.equal((await ask({ op: 'confirm', payload: { decision: 'yes' } })).json.value, null);
+  });
+
+  await t.test('after untrusted text even harmless actions wait', async () => {
+    const first = await tool('4', 'write_file', { path: 'x.txt', content: 'x' }, { untrusted: true });
+    assert.ok(first.value.confirmation);
+    assert.equal(first.value.untrusted, true);
+  });
+
+  await t.test('instant commands and status', async () => {
+    assert.match((await ask({ op: 'instant', payload: { message: 'kitne baje hai' } })).json.value, /Abhi/);
+    assert.equal((await ask({ op: 'instant', payload: { message: 'youtube mat kholo' } })).json.value, null);
+    assert.equal((await ask({ op: 'status' })).json.value.available, true);
+  });
+});

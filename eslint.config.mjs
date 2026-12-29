@@ -14,6 +14,8 @@ const eslintConfig = defineConfig([
     "out/**",
     "build/**",
     "next-env.d.ts",
+    // Built by scripts/build-agent.mjs
+    "public/jarvis-agent.cjs",
   ]),
 ]);
 

@@ -43,3 +43,6 @@ next-env.d.ts
 
 # JARVIS voice model (downloaded by scripts/download-tts-model.mjs)
 /models/tts/
+
+# Jarvis PC Agent (built by scripts/build-agent.mjs)
+/public/jarvis-agent.cjs

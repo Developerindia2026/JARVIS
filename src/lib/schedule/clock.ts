@@ -17,7 +17,8 @@ import { deliver, shared } from './notifier';
 import { toItem } from './store';
 import { announcement, nextOccurrence, type ScheduleItem } from './time';
 
-const MAX_SLEEP_MS = 60_000;
+// On Vercel another instance may save a schedule without waking this clock
+const MAX_SLEEP_MS = process.env.VERCEL ? 10_000 : 60_000;
 const MISSED_AFTER_MS = 2 * 60_000;
 
 /**

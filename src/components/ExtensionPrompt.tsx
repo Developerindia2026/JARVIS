@@ -1,10 +1,10 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import { Check, ExternalLink, Puzzle, X } from 'lucide-react';
+import { Check, Download, ExternalLink, Puzzle, X } from 'lucide-react';
+import { connectAgent, isAgentConnected } from '@/lib/device/client';
 import { EXTENSION_STORE_URL, type ExtensionState } from '@/lib/mcp/extension';
 
-const CONFIRMED_KEY = 'jarvis-extension-confirmed';
 const LATER_KEY = 'jarvis-extension-later';
 
 const STEPS = [
@@ -13,25 +13,34 @@ const STEPS = [
   ['Yahan wapas aao', 'Jarvis isi page par aapka intezaar karega.'],
 ];
 
+/** On a hosted site: the PC agent does the work on the user's computer. */
+const HOSTED_STEPS = [
+  ['Playwright Extension install karo', 'Chrome Web Store se. Isse Jarvis aapke Chrome tabs chalata hai.'],
+  ['Jarvis PC Agent chalao', 'File download karke open karo aur uski window khuli rakho. Isme Node.js chahiye.'],
+  ['"Connect karo" dabao', 'Chrome is computer ke apps se connect karne ki permission maange to Allow karo.'],
+];
+
 /** Storage can be blocked by the browser; then the popup simply appears again. */
-function remember(storage: 'localStorage' | 'sessionStorage', key: string) {
+function remember(key: string) {
   try {
-    window[storage].setItem(key, '1');
+    sessionStorage.setItem(key, '1');
   } catch {}
 }
-function remembers(storage: 'localStorage' | 'sessionStorage', key: string): boolean {
+function remembers(key: string): boolean {
   try {
-    return window[storage].getItem(key) === '1';
+    return sessionStorage.getItem(key) === '1';
   } catch {
     return false;
   }
 }
 
-/** Asks for the Playwright Extension when it is missing. Afterwards a header button stays until it is installed. */
+/** Asks for the Playwright Extension (and on a hosted site the PC agent) when it is missing. Afterwards a header button stays until it is installed. */
 export default function ExtensionPrompt() {
   const [state, setState] = useState<ExtensionState | null>(null);
   const [open, setOpen] = useState(false);
   const [storeOpened, setStoreOpened] = useState(false);
+  const [connecting, setConnecting] = useState(false);
+  const [connectFailed, setConnectFailed] = useState(false);
   const [wrongBrowser, setWrongBrowser] = useState(false);
   const dialogRef = useRef<HTMLDialogElement>(null);
   const installRef = useRef<HTMLAnchorElement>(null);
@@ -47,13 +56,13 @@ export default function ExtensionPrompt() {
         const response = await fetch('/api/extension');
         if (!response.ok) return;
         const answer = ((await response.json()) as { state: ExtensionState }).state;
+        const connected = answer === 'unknown' && (await isAgentConnected());
         if (stopped) return;
-        const confirmed = answer === 'unknown' && remembers('localStorage', CONFIRMED_KEY);
-        setState(confirmed ? 'installed' : answer);
+        setState(connected ? 'installed' : answer);
         if (first) {
           first = false;
           setWrongBrowser(!/Chrome\//.test(navigator.userAgent) || /Edg\/|OPR\//.test(navigator.userAgent));
-          if (answer !== 'installed' && !confirmed && !remembers('sessionStorage', LATER_KEY)) setOpen(true);
+          if (answer !== 'installed' && !connected && !remembers(LATER_KEY)) setOpen(true);
         }
       } catch {
         // Checked again when the user comes back to this page
@@ -91,9 +100,14 @@ export default function ExtensionPrompt() {
 
   if (state === null || (installed && !open)) return null;
 
-  const confirmInstalled = () => {
-    remember('localStorage', CONFIRMED_KEY);
-    setState('installed');
+  const hosted = state === 'unknown';
+  const connect = async () => {
+    setConnecting(true);
+    setConnectFailed(false);
+    const connected = await connectAgent();
+    setConnecting(false);
+    if (connected) setState('installed');
+    else setConnectFailed(true);
   };
 
   return (
@@ -101,8 +115,8 @@ export default function ExtensionPrompt() {
       <button
         type="button"
         onClick={() => setOpen(true)}
-        aria-label="Browser extension install karo"
-        title="Browser extension install karo"
+        aria-label={hosted ? 'Computer connect karo' : 'Browser extension install karo'}
+        title={hosted ? 'Computer connect karo' : 'Browser extension install karo'}
         className="hud-icon-button relative"
       >
         <Puzzle size={18} />
@@ -113,7 +127,7 @@ export default function ExtensionPrompt() {
         <dialog
           ref={dialogRef}
           onClose={() => {
-            remember('sessionStorage', LATER_KEY);
+            remember(LATER_KEY);
             setOpen(false);
           }}
           aria-labelledby="extension-title"
@@ -134,14 +148,16 @@ export default function ExtensionPrompt() {
                 {installed ? <Check size={24} /> : <Puzzle size={24} />}
               </span>
               <h2 id="extension-title" className="font-[family-name:var(--font-display)] text-xl font-bold leading-snug">
-                {installed ? 'Extension install ho gaya' : 'Browser extension install karo'}
+                {installed ? 'Jarvis connected hai' : hosted ? 'Apna computer connect karo' : 'Browser extension install karo'}
               </h2>
             </div>
 
             <p className="mt-3 text-sm leading-relaxed text-cyan-100/80">
               {installed
                 ? 'Pehli baar browser command dene par Chrome "Allow" puchega. Use allow kar dena.'
-                : 'Tabs kholne, gaane chalane aur websites par kaam karne ke liye Jarvis ko Playwright Extension chahiye. Ye Microsoft ka free extension hai.'}
+                : hosted
+                  ? 'Websites aur gaane iske bina bhi khulte hain, bas is site ke liye pop-ups allow kar do. Click, typing, apps, files aur volume ke liye ye ek baar ka setup chahiye.'
+                  : 'Tabs kholne, gaane chalane aur websites par kaam karne ke liye Jarvis ko Playwright Extension chahiye. Ye Microsoft ka free extension hai.'}
             </p>
 
             {!installed && (
@@ -152,7 +168,7 @@ export default function ExtensionPrompt() {
                   </p>
                 )}
                 <ol className="mt-5 space-y-3">
-                  {STEPS.map(([title, text], index) => (
+                  {(hosted ? HOSTED_STEPS : STEPS).map(([title, text], index) => (
                     <li key={title} className="flex gap-3">
                       <span className="flex h-6 w-6 shrink-0 items-center justify-center border border-cyan-400/40 font-mono text-xs text-cyan-300">{index + 1}</span>
                       <div>
@@ -162,9 +178,9 @@ export default function ExtensionPrompt() {
                     </li>
                   ))}
                 </ol>
-                {state === 'unknown' && (
+                {hosted && (
                   <p className="mt-4 text-xs leading-relaxed text-cyan-100/70">
-                    Dhyan do: browser control tabhi chalta hai jab Jarvis aapke apne Windows PC par chal raha ho.
+                    Agent sirf Windows par chalta hai aur sirf is site ki baat maanta hai. Delete ya command jaise kaam se pehle Jarvis aapse puchega. Band karne ke liye uski window band kar do.
                   </p>
                 )}
               </>
@@ -187,10 +203,29 @@ export default function ExtensionPrompt() {
                   >
                     Extension install karo <ExternalLink size={15} />
                   </a>
-                  {state === 'unknown' && (
-                    <button type="button" onClick={confirmInstalled} className="min-h-11 border border-cyan-400/40 px-4 text-sm font-semibold text-cyan-100 transition hover:bg-cyan-400/10">
-                      Maine install kar liya
-                    </button>
+                  {hosted && (
+                    <>
+                      <a
+                        href="/api/device/setup"
+                        download
+                        className="flex min-h-11 items-center justify-center gap-2 border border-cyan-400/40 px-4 text-sm font-semibold text-cyan-100 transition hover:bg-cyan-400/10"
+                      >
+                        PC Agent download karo <Download size={15} />
+                      </a>
+                      <button
+                        type="button"
+                        onClick={() => void connect()}
+                        disabled={connecting}
+                        className="min-h-11 border border-cyan-400/40 px-4 text-sm font-semibold text-cyan-100 transition hover:bg-cyan-400/10 disabled:opacity-60"
+                      >
+                        {connecting ? 'Connect ho raha hai...' : 'Connect karo'}
+                      </button>
+                      {connectFailed && (
+                        <p role="alert" className="border-l-2 border-amber-400 bg-amber-400/10 p-3 text-sm text-amber-100">
+                          Agent nahi mila. Dekho ki uski window khuli hai, aur Chrome ki site settings mein local network ya apps ki permission Allow hai.
+                        </p>
+                      )}
+                    </>
                   )}
                   {waiting && (
                     <p role="status" className="py-1 text-center text-sm text-cyan-200">

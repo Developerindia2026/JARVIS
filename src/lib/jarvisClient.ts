@@ -1,4 +1,6 @@
 /** Browser side of /api/integrationLLM: reads the reply while it is being written. */
+import { deviceInfo, runDeviceCall } from './device/client';
+import type { DeviceCall } from './device/protocol';
 import type { Report } from './report';
 
 export type HistoryItem = { role: 'user' | 'assistant'; text: string };
@@ -12,13 +14,15 @@ type AskOptions = {
   onText: (text: string) => void;
   onStatus: (text: string) => void;
   onReport: (report: Report) => void;
+  /** The browser refused to open this page without a click */
+  onBlocked: (url: string) => void;
 };
 
-export async function askJarvis({ signal, onText, onStatus, onReport, ...body }: AskOptions): Promise<string> {
+export async function askJarvis({ signal, onText, onStatus, onReport, onBlocked, ...body }: AskOptions): Promise<string> {
   const response = await fetch('/api/integrationLLM', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
+    body: JSON.stringify({ ...body, device: await deviceInfo() }),
     signal,
   });
 
@@ -42,6 +46,9 @@ export async function askJarvis({ signal, onText, onStatus, onReport, ...body }:
       onStatus(event.text);
     } else if (event.type === 'report' && event.report) {
       onReport(event.report);
+    } else if (event.type === 'call') {
+      // Runs beside the stream: the server waits for the outcome
+      void runDeviceCall(event as unknown as DeviceCall, signal, onBlocked);
     } else if (event.type === 'error') {
       throw new Error(event.text);
     }
