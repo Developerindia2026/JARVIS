@@ -3,12 +3,12 @@
 import Link from 'next/link';
 import AuthShell from '@/components/auth/AuthShell';
 import React, { useState } from 'react';
-import axios from 'axios';
+import { HttpError, postJson } from '@/lib/http';
 
 const inputClass =
-  'w-full rounded-xl border border-transparent bg-cyan-400/10 px-4 py-3 text-sm text-cyan-50 outline-none transition duration-300 placeholder:text-cyan-200/60 hover:bg-cyan-400/10 focus:border-cyan-400 focus:bg-[#06131a] focus:shadow-[0_0_0_4px_rgba(5,150,105,0.12)]';
+  'w-full rounded-xl border border-transparent bg-white/5 px-4 py-3 text-sm text-stone-50 outline-none transition duration-300 placeholder:text-stone-400 hover:bg-white/5 focus:border-brand focus:bg-[#131416] focus:shadow-[0_0_0_4px_rgba(214,51,10,0.2)]';
 
-const labelClass = 'mb-1.5 block text-sm font-semibold text-cyan-50';
+const labelClass = 'mb-1.5 block text-sm font-semibold text-stone-50';
 
 /** Signup page ( /auth/signup ) */
 export default function SignupPage() {
@@ -33,7 +33,7 @@ export default function SignupPage() {
     setLoading(true);
 
     try {
-      await axios.post('/api/auth/signup', formData);
+      await postJson('/api/auth/signup', formData);
       // Full navigation (not router.push): the client router may have cached the
       // earlier "/ → /auth/login" redirect from when there was no token cookie.
       // A real page load sends the new cookie to the proxy and opens the dashboard.
@@ -43,9 +43,7 @@ export default function SignupPage() {
       console.error('[signup] failed:', err);
 
       // Show the API's own message (e.g. "email is already registered") when there is one
-      const message = axios.isAxiosError<{ message?: string }>(err)
-        ? err.response?.data?.message
-        : undefined;
+      const message = err instanceof HttpError ? err.answer : undefined;
       setError(message ?? 'Something went wrong. Please try again.');
       setLoading(false);
     }
@@ -116,30 +114,30 @@ export default function SignupPage() {
           <button
             type="submit"
             disabled={loading}
-            className="w-full rounded-full bg-[#0e7490] px-6 py-3.5 text-sm font-semibold text-white shadow-lg shadow-cyan-400/25 transition duration-300 hover:bg-[#155e75] disabled:opacity-60"
+            className="w-full rounded-full bg-brand px-6 py-3.5 text-sm font-semibold text-white shadow-lg shadow-black/40 transition duration-300 hover:bg-brand-hi disabled:opacity-60"
           >
             {loading ? 'Creating account...' : 'Create account'}
           </button>
         </div>
       </form>
 
-      <p className="mt-5 text-center text-[11px] leading-relaxed text-cyan-200/60">
+      <p className="mt-5 text-center text-[11px] leading-relaxed text-stone-400">
         By signing up, you agree to our{' '}
-        <Link href="/terms" className="underline underline-offset-2 hover:text-cyan-300">
+        <Link href="/terms" className="underline underline-offset-2 hover:text-orange-400">
           Terms
         </Link>{' '}
         and{' '}
-        <Link href="/privacy" className="underline underline-offset-2 hover:text-cyan-300">
+        <Link href="/privacy" className="underline underline-offset-2 hover:text-orange-400">
           Privacy Policy
         </Link>
         .
       </p>
 
-      <p className="mt-4 text-center text-xs text-cyan-200/60">
+      <p className="mt-4 text-center text-xs text-stone-400">
         Already have a Jarvis account?{' '}
         <Link
           href="/auth/login"
-          className="font-semibold text-cyan-50 underline underline-offset-2 transition-colors hover:text-cyan-300"
+          className="font-semibold text-stone-50 underline underline-offset-2 transition-colors hover:text-orange-400"
         >
           Sign in
         </Link>

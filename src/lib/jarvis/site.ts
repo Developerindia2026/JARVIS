@@ -1,6 +1,6 @@
 /** The one way Jarvis opens web pages, for instant commands and for the AI model. */
-import { getBrowserTools, isChromeConnected } from '@/lib/mcp/playWright';
-import { isDetached, openInTab, parseTabs, siteOf, textOf, type CallTool, type OpenResult } from '@/lib/mcp/tabs';
+import { callBrowser as callTool, isChromeConnected } from '@/lib/mcp/playWright';
+import { isDetached, openInTab, parseTabs, siteOf, textOf, type OpenResult } from '@/lib/mcp/tabs';
 import { reuseTab } from './chromeTabs';
 import { siteNames } from './commands';
 import * as computer from './computer';
@@ -14,14 +14,6 @@ const shared = globalThis as typeof globalThis & {
   _jarvisDetachedSites?: Set<string>;
 };
 const detachedSites = (shared._jarvisDetachedSites ??= new Set());
-
-const callTool: CallTool = async (name, input) => {
-  const execute = (await getBrowserTools())[name]?.execute as
-    | ((input: object, options: object) => ReturnType<CallTool>)
-    | undefined;
-  if (!execute) throw new Error(`The browser has no tool "${name}".`);
-  return execute(input, { toolCallId: 'open-site', messages: [] });
-};
 
 /** Sites in the tabs under Playwright control. Null when Chrome is not connected: connecting takes long and asks the user. */
 async function playwrightSites(): Promise<(string | null)[] | null> {

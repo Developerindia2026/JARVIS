@@ -9,6 +9,11 @@ npm test        # command parser, safety rules and speech
 
 - **Instant commands** ("okay jarvis, youtube kholo") run without the AI model: `src/lib/jarvis/commands.ts`
 - **Everything else** goes to the AI model with computer and browser tools: `src/lib/jarvis/agent.ts`, `tools.ts`
+- **Greeting**: a double clap (or "Hey Jarvis") is answered with a greeting that changes every time: `src/lib/greeting.ts`. While no Jarvis page is open, the Windows app hears the clap itself, plays a recorded greeting from `desktop-agent/voice/` and opens Jarvis. After a change to the texts run `npm run build:greetings`. The tray menu turns it off
+- **WhatsApp**: "WhatsApp par Mummy ko msg bhejo ki ..." sends it through WhatsApp Web in your Chrome, where you must be logged in. It needs the Playwright Extension (and on a hosted site the PC agent). Jarvis asks only when several chats match the name: `src/lib/jarvis/whatsapp.ts`
+- **Slow computers**: nothing on the page moves while Jarvis is idle, hand tracking runs in a worker, and the camera drawer paints less when the computer cannot keep up
+- **Everyday tools**: `src/lib/daily/`. Routes and nearby places on a map with live tracking, forecast and AQI, world time, calculator, units, currency, market prices, lists, expenses, reading web pages, and WhatsApp/email drafts. They need no key except `WEBSEARCH` (web pages) and also work without the PC agent. The browser sends the position of the user only with messages that need it (`locationIntent.ts`); it then goes to the free OpenStreetMap services, which are meant for light use: for many users, host your own or use a paid one
+- **Camera drawer**: `src/lib/drawer/` ("camera drawer kholo", or the pencil button). Draw in the air with one finger, make solids with both hands, move and resize them with a pinch. MediaPipe finds the hands in the browser; its files are put into `public/hand-tracking/` by `scripts/prepare-hand-tracking.mjs`. After a pause `/api/drawer` gets a picture of the drawing only (never of the user) and Jarvis comments; the bubble button turns that off
 - **Calendar and alarms**: `src/lib/schedule/`. `clock.ts` runs inside the server and speaks through the open tab, or directly through the speakers when no tab is open
 - **Extension popup**: `src/components/ExtensionPrompt.tsx` asks for the Playwright Extension when it is missing. On a hosted site it also connects the PC agent
 - **Safety rules** (what is never allowed, and what needs a "haan" when full access is off): `src/lib/jarvis/policy.ts`
@@ -34,7 +39,8 @@ A hosted server cannot reach the computer of the user, so it sends actions throu
 `npm run build:desktop` builds `desktop-agent/dist/Jarvis-Setup.exe` (Electron). It stays in the tray, starts with Windows, and brings the PC agent and the Playwright server along, so users need neither Node.js nor the `.cmd` file. The window itself is Chrome in app mode, because speech recognition exists only in Chrome.
 
 - The app opens `jarvisSite` in `desktop-agent/package.json`. For the development server: `$env:JARVIS_SITE='http://localhost:3000'; npm run desktop`
-- The install button uses `/api/desktop`: on this computer the file in `dist`, on the hosted site the latest GitHub release. Upload `Jarvis-Setup.exe` there, or set `JARVIS_DESKTOP_URL`
+- The install button uses `/api/desktop`: on this computer the file in `dist`, on the hosted site the latest GitHub release. `.github/workflows/desktop-release.yml` builds and publishes that release when `desktop-agent/` changes on `main`, or when started by hand in the Actions tab. For another download address set `JARVIS_DESKTOP_URL`
+- Increase `version` in `desktop-agent/package.json` for a new release; with the same version the file of the existing release is replaced
 - The file is not signed, so Windows SmartScreen warns users until you sign it with a certificate
 
 Optional `.env` settings:

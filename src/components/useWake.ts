@@ -1,19 +1,21 @@
 import { useCallback, useEffect, useEffectEvent, useState } from 'react';
+import { isAgentEnabled } from '@/lib/device/client';
 import { WakeListener } from '@/lib/wake/listener';
 
 const ENABLED_KEY = 'jarvis-wake';
 
 function remember(on: boolean) {
   try {
-    if (on) localStorage.setItem(ENABLED_KEY, '1');
-    else localStorage.removeItem(ENABLED_KEY);
+    localStorage.setItem(ENABLED_KEY, on ? '1' : '0');
   } catch {}
 }
 
 /** After a reload it continues only if that does not open Chrome's microphone question. */
 async function wasEnabled(): Promise<boolean> {
   try {
-    if (localStorage.getItem(ENABLED_KEY) !== '1') return false;
+    const choice = localStorage.getItem(ENABLED_KEY);
+    // With the Windows app it is on until the user turns it off
+    if (choice === null ? !isAgentEnabled() : choice !== '1') return false;
     return (await navigator.permissions.query({ name: 'microphone' as PermissionName })).state === 'granted';
   } catch {
     return false;

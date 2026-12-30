@@ -47,6 +47,10 @@ next-env.d.ts
 # Jarvis PC Agent (built by scripts/build-agent.mjs)
 /public/jarvis-agent.cjs
 
+# Hand tracking of the camera drawer (scripts/prepare-hand-tracking.mjs)
+/public/hand-tracking/
+
 # Windows app (built by npm run build:desktop)
 /desktop-agent/node_modules/
 /desktop-agent/dist/
+/desktop-agent/src/listener.js

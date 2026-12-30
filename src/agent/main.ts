@@ -10,7 +10,7 @@ import './log';
 import http from 'node:http';
 import { asSchema, type ToolSet } from 'ai';
 import type { z } from 'zod';
-import { AGENT_VERSION, type AgentHello, type AgentOp, type ApprovedAction, type DeviceOutcome, type RemoteToolInfo, type ToolOutcome } from '@/lib/device/protocol';
+import { AGENT_VERSION, PAGE_VALID_MS, type PageState, type AgentHello, type AgentOp, type ApprovedAction, type DeviceOutcome, type RemoteToolInfo, type ToolOutcome } from '@/lib/device/protocol';
 import { parseInstantCommand } from '@/lib/jarvis/commands';
 import { prepareTabs } from '@/lib/jarvis/chromeTabs';
 import { captureScreen, loadApps } from '@/lib/jarvis/computer';
@@ -85,8 +85,14 @@ async function confirm(payload: Payload): Promise<ApprovedAction | null> {
   return { summary: action.summary, result };
 }
 
+let pageSeenAt = 0;
+
 const OPS: Record<AgentOp, (payload: Payload) => Promise<unknown>> = {
   ping: async (): Promise<AgentHello> => ({ version: AGENT_VERSION, browserToken: await hasBrowserToken(), desktop: Boolean(process.env.JARVIS_DESKTOP) }),
+  page: async ({ open }): Promise<PageState> => {
+    if (typeof open === 'boolean') pageSeenAt = open ? Date.now() : 0;
+    return { open: Date.now() - pageSeenAt < PAGE_VALID_MS };
+  },
   browser_token: async ({ token }) => saveBrowserToken(String(token)),
   status: systemStatus,
   screen: captureScreen,
@@ -146,7 +152,7 @@ const server = http.createServer(async (request, response) => {
     const { op, payload = {} } = await readBody(request);
     if (typeof op !== 'string' || !Object.hasOwn(OPS, op)) throw new Error('Unknown request.');
     // The token itself is never logged
-    if (op !== 'ping' && op !== 'status') console.log(`[agent] ${op} ${payload.name ?? payload.message ?? ''}`);
+    if (op !== 'ping' && op !== 'status' && op !== 'page') console.log(`[agent] ${op} ${payload.name ?? payload.message ?? ''}`);
     outcome = { ok: true, value: (await OPS[op as AgentOp](payload)) ?? null };
   } catch (error) {
     console.error('[agent] Failed:', error);

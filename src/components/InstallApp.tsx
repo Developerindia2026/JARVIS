@@ -4,7 +4,7 @@ import { useState } from 'react';
 import { MonitorDown } from 'lucide-react';
 
 /** Downloads the Windows app. */
-export default function InstallApp({ className, label }: { className: string; label?: string }) {
+export default function InstallApp({ className, label, menuLabel }: { className: string; label?: string; /** Shown in the menu, only on large screens */ menuLabel?: string }) {
   const [state, setState] = useState<'idle' | 'checking' | 'started' | 'failed'>('idle');
 
   const install = async () => {
@@ -37,11 +37,12 @@ export default function InstallApp({ className, label }: { className: string; la
       >
         <MonitorDown size={18} />
         {label}
+        {menuLabel && <span className="nav-label">{menuLabel}</span>}
       </button>
       {message && (
         <p
           role={state === 'failed' ? 'alert' : 'status'}
-          className={label ? 'mt-2 text-sm text-cyan-100/80' : 'hud-frame absolute right-0 z-50 mt-2 w-64 p-3 text-sm'}
+          className={label ? 'mt-2 text-sm text-stone-200/80' : 'hud-frame absolute right-0 z-50 mt-2 w-64 p-3 text-sm lg:left-0 lg:right-auto'}
         >
           {message}
         </p>

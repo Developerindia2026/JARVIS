@@ -3,12 +3,12 @@
 import Link from 'next/link';
 import AuthShell from '@/components/auth/AuthShell';
 import React, { useState } from 'react';
-import axios from 'axios';
+import { postJson } from '@/lib/http';
 
 const inputClass =
-  'w-full rounded-xl border border-transparent bg-cyan-400/10 px-4 py-3 text-sm text-cyan-50 outline-none transition duration-300 placeholder:text-cyan-200/60 hover:bg-cyan-400/10 focus:border-cyan-400 focus:bg-[#06131a] focus:shadow-[0_0_0_4px_rgba(5,150,105,0.12)]';
+  'w-full rounded-xl border border-transparent bg-white/5 px-4 py-3 text-sm text-stone-50 outline-none transition duration-300 placeholder:text-stone-400 hover:bg-white/5 focus:border-brand focus:bg-[#131416] focus:shadow-[0_0_0_4px_rgba(214,51,10,0.2)]';
 
-const labelClass = 'mb-1.5 block text-sm font-semibold text-cyan-50';
+const labelClass = 'mb-1.5 block text-sm font-semibold text-stone-50';
 
 /** Login page ( /auth/login ) */
 export default function LoginPage() {
@@ -29,15 +29,12 @@ export default function LoginPage() {
     setError('');
     setLoading(true);
     try {
-      const response = await axios.post('/api/auth/login', formData);
+      await postJson('/api/auth/login', formData);
 
       // Force a full navigation so the newly-set auth cookie is read
       // by the server/middleware on the destination page.
-      if (response.status >= 200 && response.status < 300) {
-        window.location.replace('/');
-        return; // loading stays true while the browser moves to the dashboard
-      }
-      setLoading(false);
+      window.location.replace('/');
+      // loading stays true while the browser moves to the dashboard
     } catch (err) {
       console.error(err);
       setError('Login failed. Please check your details and try again.');
@@ -87,7 +84,7 @@ export default function LoginPage() {
           <div className="mt-2">
             <Link
               href="/auth/forgot-password"
-              className="text-xs font-semibold text-cyan-50 underline underline-offset-2 transition-colors hover:text-cyan-300"
+              className="text-xs font-semibold text-stone-50 underline underline-offset-2 transition-colors hover:text-orange-400"
             >
               Forgot password?
             </Link>
@@ -100,18 +97,18 @@ export default function LoginPage() {
           <button
             type="submit"
             disabled={loading}
-            className="w-full rounded-full bg-[#0e7490] px-6 py-3.5 text-sm font-semibold text-white shadow-lg shadow-cyan-400/25 transition duration-300 hover:bg-[#155e75] disabled:opacity-60"
+            className="w-full rounded-full bg-brand px-6 py-3.5 text-sm font-semibold text-white shadow-lg shadow-black/40 transition duration-300 hover:bg-brand-hi disabled:opacity-60"
           >
             {loading ? 'Signing in...' : 'Sign in'}
           </button>
         </div>
       </form>
 
-      <p className="mt-6 text-center text-xs text-cyan-200/60">
+      <p className="mt-6 text-center text-xs text-stone-400">
         Don&rsquo;t have a Jarvis account?{' '}
         <Link
           href="/auth/signup"
-          className="font-semibold text-cyan-50 underline underline-offset-2 transition-colors hover:text-cyan-300"
+          className="font-semibold text-stone-50 underline underline-offset-2 transition-colors hover:text-orange-400"
         >
           Create your account
         </Link>

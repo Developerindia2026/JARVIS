@@ -1,4 +1,5 @@
 /** Browser side of /api/integrationLLM: reads the reply while it is being written. */
+import { locationFor } from './daily/location';
 import { deviceInfo, runDeviceCall } from './device/client';
 import type { DeviceCall } from './device/protocol';
 import type { Report } from './report';
@@ -22,11 +23,12 @@ type AskOptions = {
 export async function askJarvis({ signal, onText, onStatus, onReport, onBlocked, ...body }: AskOptions): Promise<string> {
   // Uploaded documents are answered from their text
   const vision = body.documentId ? {} : await lookFor(body.message);
+  const location = body.documentId ? undefined : await locationFor(body.message);
   signal.throwIfAborted();
   const response = await fetch('/api/integrationLLM', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ ...body, vision, device: await deviceInfo() }),
+    body: JSON.stringify({ ...body, vision, location, device: await deviceInfo() }),
     signal,
   });
 

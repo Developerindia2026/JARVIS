@@ -163,7 +163,7 @@ test('PC agent', async (t) => {
   });
 
   await t.test('ping reports a missing browser token, and a wrong one is refused', async () => {
-    assert.deepEqual((await ask({ op: 'ping' })).json.value, { version: 3, browserToken: false, desktop: false });
+    assert.deepEqual((await ask({ op: 'ping' })).json.value, { version: 4, browserToken: false, desktop: false });
     assert.equal((await ask({ op: 'browser_token', payload: { token: 'hello' } })).json.ok, false);
   });
 

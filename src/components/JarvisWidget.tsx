@@ -37,10 +37,10 @@ const LABEL: Record<WidgetPhase, string> = {
 // The window is a separate document, so the app's stylesheet does not reach it.
 const STYLES = `
   * { box-sizing: border-box; }
-  body { margin: 0; height: 100vh; overflow: hidden; background: #02090d; color: #ecfeff; font: 13px/1.4 system-ui, "Segoe UI", sans-serif; }
-  .w { --c: #64748b; display: flex; align-items: center; gap: 12px; height: 100vh; padding: 10px 12px; }
-  .listening { --c: #22d3ee; } .processing { --c: #fb923c; } .speaking { --c: #a5f3fc; }
-  .orb { position: relative; flex: none; width: 48px; height: 48px; border-radius: 50%; display: flex; align-items: center; justify-content: center; gap: 3px; border: 2px solid var(--c); background: #06222c; }
+  body { margin: 0; height: 100vh; overflow: hidden; background: #0a0b0c; color: #fafaf9; font: 13px/1.4 system-ui, "Segoe UI", sans-serif; }
+  .w { --c: #a8a29e; display: flex; align-items: center; gap: 12px; height: 100vh; padding: 10px 12px; }
+  .listening { --c: #ff7a3d; } .processing { --c: #fb923c; } .speaking { --c: #ffb48a; }
+  .orb { position: relative; flex: none; width: 48px; height: 48px; border-radius: 50%; display: flex; align-items: center; justify-content: center; gap: 3px; border: 2px solid var(--c); background: #1c1a19; }
   .orb b { color: var(--c); font-size: 20px; }
   .orb i { width: 4px; height: 8px; border-radius: 2px; background: var(--c); }
   .listening .orb::after { content: ""; position: absolute; inset: -2px; border-radius: 50%; border: 2px solid var(--c); animation: ring 1.6s ease-out infinite; }
@@ -50,9 +50,9 @@ const STYLES = `
   .speaking .orb i:nth-child(2) { animation-delay: -.5s; } .speaking .orb i:nth-child(3) { animation-delay: -.25s; }
   .t { flex: 1; min-width: 0; }
   .t strong { display: block; color: var(--c); font-size: 14px; }
-  .t span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; overflow-wrap: anywhere; color: #cffafe; }
+  .t span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; overflow-wrap: anywhere; color: #e7e5e4; }
   .t .e { color: #fca5a5; }
-  button { flex: none; width: 34px; height: 34px; border: 0; border-radius: 50%; color: #fff; background: #0e7490; cursor: pointer; font-size: 14px; }
+  button { flex: none; width: 34px; height: 34px; border: 0; border-radius: 50%; color: #fff; background: #d6330a; cursor: pointer; font-size: 14px; }
   button.on { background: #dc2626; }
   button:focus-visible { outline: 2px solid #fff; }
   @keyframes ring { to { transform: scale(1.35); opacity: 0; } }

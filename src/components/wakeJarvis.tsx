@@ -3,6 +3,8 @@
 import { useCallback, useEffect, useEffectEvent, useImperativeHandle, useRef, useState, type Ref } from 'react';
 import { Ear, EarOff, Mic, PictureInPicture2, Square } from 'lucide-react';
 import { QUIET_MS } from '@/lib/checkin';
+import { takeWoken } from '@/lib/device/woken';
+import { pickGreeting } from '@/lib/greeting';
 import { createSentenceSplitter } from '@/lib/speech';
 import { VoicePlayer } from '@/lib/voicePlayer';
 import { speechRecognition, type SpeechRecognitionLike } from '@/lib/wake/recognition';
@@ -38,6 +40,29 @@ type VoiceProps = {
 const RESTART_DELAY_MS = 250;
 // Chrome has already waited for a pause before it marks a sentence as final
 const TRANSCRIPT_PAUSE_MS = 500;
+
+/** The pieces in which a finished text is spoken */
+function toSentences(text: string): string[] {
+  const splitter = createSentenceSplitter();
+  return [...splitter.push(text), ...splitter.flush()];
+}
+
+const GREETING_AGE_MS = 30 * 60_000;
+const GREETINGS_KEY = 'jarvis-greetings';
+/** The last greetings, so that the next one is different, also after a reload. */
+function recentGreetings(): string[] {
+  try {
+    const saved: unknown = JSON.parse(localStorage.getItem(GREETINGS_KEY) ?? '[]');
+    return Array.isArray(saved) ? saved.filter((text) => typeof text === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+function rememberGreeting(text: string): void {
+  try {
+    localStorage.setItem(GREETINGS_KEY, JSON.stringify([...recentGreetings(), text].slice(-3)));
+  } catch {}
+}
 
 export default function JarvisVoice({ ref, busy, taskStatus, lastReply, onPhaseChange, onActiveChange, onQuiet, onCheckin, onSendMessage }: VoiceProps) {
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
@@ -233,8 +258,7 @@ export default function JarvisVoice({ ref, busy, taskStatus, lastReply, onPhaseC
     (text: string): boolean => {
       // Chrome stays silent until the user has clicked somewhere on the page
       if (navigator.userActivation?.hasBeenActive === false) return false;
-      const splitter = createSentenceSplitter();
-      const sentences = [...splitter.push(text), ...splitter.flush()];
+      const sentences = toSentences(text);
       if (!sentences.length) return true;
 
       announcingRef.current += 1;
@@ -450,9 +474,35 @@ export default function JarvisVoice({ ref, busy, taskStatus, lastReply, onPhaseC
     else startRecognition();
   }, [clearRestartTimer, clearTranscriptTimer, handleTranscript, player, startRecognition]);
 
+  // The next greeting is chosen and loaded while Jarvis waits, so it is heard right after the clap
+  const greetingRef = useRef<string | null>(null);
+  const unheardRef = useRef<string | null>(null);
+  const prepareGreeting = useCallback(() => {
+    greetingRef.current ??= pickGreeting(new Date(), recentGreetings());
+    player.prefetch(toSentences(greetingRef.current));
+  }, [player]);
+  const greet = () => {
+    const text = greetingRef.current ?? pickGreeting(new Date(), recentGreetings());
+    greetingRef.current = null;
+    rememberGreeting(text);
+    onCheckin(text);
+    unheardRef.current = announce(text) ? null : text;
+  };
+
+  // The Windows app heard the clap while no Jarvis page was open. It has greeted already.
+  const startWoken = useEffectEvent(() => {
+    if (takeWoken()) startJarvis();
+  });
+  useEffect(() => {
+    const timer = setTimeout(() => startWoken(), 0);
+    return () => clearTimeout(timer);
+  }, []);
+
   const wake = useWake({
     paused: isActive || isAnnouncing,
     onWake: (command) => {
+      // A command gets its answer at once; without one Jarvis greets
+      if (!command) greet();
       startJarvis(command);
       player.chime();
       // After a reload Chrome plays no sound until the first click
@@ -460,9 +510,26 @@ export default function JarvisVoice({ ref, busy, taskStatus, lastReply, onPhaseC
     },
     onBlocked: () => setError('Microphone permission blocked hai. Chrome site settings mein microphone allow karo.'),
   });
+  const { listening: isWaiting } = wake;
+  useEffect(() => {
+    if (!isWaiting) return;
+    prepareGreeting();
+    // "Good morning" must not be said in the afternoon
+    const timer = setInterval(() => {
+      greetingRef.current = null;
+      prepareGreeting();
+    }, GREETING_AGE_MS);
+    return () => clearInterval(timer);
+  }, [isWaiting, prepareGreeting]);
+  const announceUnheard = useEffectEvent((text: string) => void announce(text));
   useEffect(() => {
     if (!needsClick) return;
-    const clicked = () => setNeedsClick(false);
+    const clicked = () => {
+      setNeedsClick(false);
+      const text = unheardRef.current;
+      unheardRef.current = null;
+      if (text) announceUnheard(text);
+    };
     window.addEventListener('pointerdown', clicked, { once: true });
     return () => window.removeEventListener('pointerdown', clicked);
   }, [needsClick]);
@@ -569,7 +636,7 @@ export default function JarvisVoice({ ref, busy, taskStatus, lastReply, onPhaseC
         <button
           type="button"
           onClick={() => void widget.open()}
-          className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-cyan-200/60 transition hover:bg-cyan-400/10"
+          className="hidden h-10 w-10 shrink-0 items-center justify-center sm:flex rounded text-stone-400 transition hover:bg-white/5"
           aria-label="Show Jarvis widget"
           title="Floating widget dikhao"
         >
@@ -592,8 +659,8 @@ export default function JarvisVoice({ ref, busy, taskStatus, lastReply, onPhaseC
             ? 'Do taali ya "Hey Jarvis" se jagta hai. Band karne ke liye dabao'
             : 'Do taali ya "Hey Jarvis" se jagana chalu karo (mic sunta rahega)'
         }
-        className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full transition hover:bg-cyan-400/10 ${
-          wake.enabled ? 'text-cyan-300' : 'text-cyan-200/60'
+        className={`flex h-10 w-10 shrink-0 items-center justify-center rounded transition hover:bg-white/5 ${
+          wake.enabled ? 'text-orange-400' : 'text-stone-400'
         }`}
       >
         {wake.enabled ? <Ear size={18} /> : <EarOff size={18} />}
@@ -602,8 +669,8 @@ export default function JarvisVoice({ ref, busy, taskStatus, lastReply, onPhaseC
       <button
         type="button"
         onClick={toggleFromPage}
-        className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-white shadow-md transition ${
-          isActive ? 'bg-red-600 hover:bg-red-700' : 'bg-[#0e7490] hover:bg-[#155e75]'
+        className={`flex h-10 w-10 shrink-0 items-center justify-center rounded text-white shadow-md transition ${
+          isActive ? 'bg-red-600 hover:bg-red-700' : 'bg-brand hover:bg-brand-hi'
         }`}
         aria-label={isActive ? 'Stop Jarvis voice' : 'Start Jarvis voice'}
         title={isActive ? 'Stop voice' : 'Start voice'}

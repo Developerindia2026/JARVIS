@@ -6,8 +6,6 @@ import type { DueEvent, ScheduleEvent } from '@/lib/schedule/notifier';
 import { formatWhen, fromIst, toIst, type Kind, type Repeat, type ScheduleItem } from '@/lib/schedule/time';
 
 type SchedulerProps = {
-  /** Receives the list whenever it changes, for the side panel */
-  onItemsChange: (items: ScheduleItem[]) => void;
   /** Speaks a text aloud; false when the browser does not allow sound yet */
   onAnnounce: (text: string) => boolean;
   /** Runs a scheduled task as if the user had asked for it */
@@ -30,7 +28,7 @@ const REPEAT_LABEL: Record<Repeat, string> = {
 const ALARM_REPEAT_MS = 20_000;
 const ALARM_ROUNDS = 3;
 const FIELD =
-  'w-full rounded-xl border border-cyan-400/20 bg-[#06131a] px-3 py-2 text-sm text-cyan-50 outline-none focus:border-cyan-400 focus:ring-2 focus:ring-cyan-400/20';
+  'w-full rounded border border-white/10 bg-[#131416] px-3 py-2 text-sm text-stone-50 outline-none focus:border-brand focus:ring-2 focus:ring-brand/20';
 
 type Form = { kind: Kind; title: string; date: string; time: string; repeat: Repeat; important: boolean; command: string };
 
@@ -92,7 +90,7 @@ function shiftMonth(month: string, by: number): string {
   return new Date(Date.UTC(year, number - 1 + by, 1)).toISOString().slice(0, 7);
 }
 
-export default function Scheduler({ onItemsChange, onAnnounce, onCommand }: SchedulerProps) {
+export default function Scheduler({ onAnnounce, onCommand }: SchedulerProps) {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const titleRef = useRef<HTMLInputElement>(null);
   const [items, setItems] = useState<ScheduleItem[]>([]);
@@ -109,11 +107,10 @@ export default function Scheduler({ onItemsChange, onAnnounce, onCommand }: Sche
       if (!response.ok) throw new Error(`Status ${response.status}`);
       const { items: loaded } = await response.json();
       setItems(loaded);
-      onItemsChange(loaded);
     } catch (loadError) {
       console.warn('Schedules could not be loaded:', loadError);
     }
-  }, [onItemsChange]);
+  }, []);
 
   useEffect(() => {
     const events = new EventSource('/api/schedules/stream');
@@ -239,12 +236,11 @@ export default function Scheduler({ onItemsChange, onAnnounce, onCommand }: Sche
         onClick={openDialog}
         aria-label="Schedules"
         title="Schedule, alarm aur calendar"
-        className="relative flex h-9 items-center justify-center gap-2 rounded-full border border-cyan-400/20 bg-cyan-400/10 px-2.5 text-sm font-semibold text-cyan-300 shadow-sm transition hover:-translate-y-0.5 hover:bg-cyan-400/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400 sm:px-4"
+        className="nav-item"
       >
-        <CalendarDays size={17} />
-        <span className="hidden sm:inline">Schedule</span>
+        <CalendarDays size={18} /> <span className="nav-label">Schedule</span>
         {items.length > 0 && (
-          <span className="rounded-full bg-cyan-600 px-1.5 text-[11px] leading-[18px] text-white">{items.length}</span>
+          <span className="absolute right-0.5 top-0.5 rounded bg-brand px-1.5 text-[11px] leading-[18px] text-white lg:right-2 lg:top-2">{items.length}</span>
         )}
       </button>
 
@@ -252,16 +248,16 @@ export default function Scheduler({ onItemsChange, onAnnounce, onCommand }: Sche
       <dialog
         ref={dialogRef}
         aria-labelledby="schedule-title"
-        className="m-auto max-h-[92dvh] w-[min(980px,calc(100vw-1.5rem))] overflow-y-auto rounded-lg bg-[#06131a] p-4 text-cyan-50 shadow-2xl backdrop:bg-black/60 sm:p-6"
+        className="m-auto max-h-[92dvh] w-[min(980px,calc(100vw-1.5rem))] overflow-y-auto rounded-lg bg-[#131416] p-4 text-stone-50 shadow-2xl backdrop:bg-black/60 sm:p-6"
       >
         <div className="mb-4 flex items-center justify-between gap-3">
           <div>
-            <h2 id="schedule-title" className="text-lg font-bold text-cyan-50">
+            <h2 id="schedule-title" className="text-lg font-bold text-stone-50">
               Schedule aur calendar
             </h2>
-            <p className="text-xs text-cyan-200/60">Bol kar bhi set hota hai: &ldquo;Jarvis, kal 5 baje meeting yaad dilana&rdquo;</p>
+            <p className="text-xs text-stone-400">Bol kar bhi set hota hai: &ldquo;Jarvis, kal 5 baje meeting yaad dilana&rdquo;</p>
           </div>
-          <button type="button" onClick={() => dialogRef.current?.close()} aria-label="Close" className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-cyan-400/10 text-cyan-100">
+          <button type="button" onClick={() => dialogRef.current?.close()} aria-label="Close" className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-white/5 text-stone-200">
             <X size={18} />
           </button>
         </div>
@@ -277,11 +273,11 @@ export default function Scheduler({ onItemsChange, onAnnounce, onCommand }: Sche
                 type="button"
                 onClick={() => choose(kind)}
                 aria-pressed={active}
-                className={`rounded-md border p-3 text-left transition ${active ? 'border-cyan-400 bg-cyan-400/10' : 'border-cyan-400/20 bg-cyan-400/5 hover:border-cyan-400'}`}
+                className={`rounded-md border p-3 text-left transition ${active ? 'border-brand bg-white/5' : 'border-white/10 bg-white/5 hover:border-brand'}`}
               >
-                <Icon size={19} className="mb-1.5 text-cyan-300" />
-                <span className="block text-sm font-semibold text-cyan-50">{label}</span>
-                <span className="block text-xs text-cyan-200/60">{hint}</span>
+                <Icon size={19} className="mb-1.5 text-orange-400" />
+                <span className="block text-sm font-semibold text-stone-50">{label}</span>
+                <span className="block text-xs text-stone-400">{hint}</span>
               </button>
             );
           })}
@@ -291,19 +287,19 @@ export default function Scheduler({ onItemsChange, onAnnounce, onCommand }: Sche
           {/* Month */}
           <section aria-label="Calendar">
             <div className="mb-2 flex items-center justify-between">
-              <button type="button" onClick={() => setMonth(shiftMonth(month, -1))} aria-label="Previous month" className="rounded-full p-2 text-cyan-200/60 hover:bg-cyan-400/10">
+              <button type="button" onClick={() => setMonth(shiftMonth(month, -1))} aria-label="Previous month" className="rounded-full p-2 text-stone-400 hover:bg-white/5">
                 <ChevronLeft size={18} />
               </button>
-              <h3 className="text-sm font-semibold text-cyan-50">
+              <h3 className="text-sm font-semibold text-stone-50">
                 {month && new Date(`${month}-01T00:00:00Z`).toLocaleDateString('en-IN', { month: 'long', year: 'numeric', timeZone: 'UTC' })}
               </h3>
-              <button type="button" onClick={() => setMonth(shiftMonth(month, 1))} aria-label="Next month" className="rounded-full p-2 text-cyan-200/60 hover:bg-cyan-400/10">
+              <button type="button" onClick={() => setMonth(shiftMonth(month, 1))} aria-label="Next month" className="rounded-full p-2 text-stone-400 hover:bg-white/5">
                 <ChevronRight size={18} />
               </button>
             </div>
             <div className="grid grid-cols-7 gap-1 text-center">
               {['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map((day) => (
-                <span key={day} className="py-1 text-[11px] font-semibold text-cyan-200/60">
+                <span key={day} className="py-1 text-[11px] font-semibold text-stone-400">
                   {day}
                 </span>
               ))}
@@ -321,17 +317,17 @@ export default function Scheduler({ onItemsChange, onAnnounce, onCommand }: Sche
                       aria-pressed={selected}
                       aria-label={`${day}${entries.length ? `, ${entries.length} schedule` : ''}`}
                       title={entries.map((item) => item.title).join('\n') || undefined}
-                      className={`relative flex aspect-square flex-col items-center justify-center rounded-xl text-sm transition disabled:opacity-35 ${
+                      className={`relative flex aspect-square flex-col items-center justify-center rounded text-sm transition disabled:opacity-35 ${
                         selected
-                          ? 'bg-cyan-600 font-bold text-white'
-                          : `text-cyan-100 hover:bg-cyan-400/15 ${day === today ? 'ring-1 ring-cyan-400' : ''} ${day.startsWith(month) ? '' : 'opacity-50'}`
+                          ? 'bg-brand font-bold text-white'
+                          : `text-stone-200 hover:bg-white/10 ${day === today ? 'ring-1 ring-brand' : ''} ${day.startsWith(month) ? '' : 'opacity-50'}`
                       }`}
                     >
                       {Number(day.slice(8))}
                       {important ? (
                         <Star size={10} className="absolute bottom-1 fill-amber-400 text-amber-400" />
                       ) : (
-                        entries.length > 0 && <span className="absolute bottom-1.5 h-1.5 w-1.5 rounded-full bg-cyan-600" />
+                        entries.length > 0 && <span className="absolute bottom-1.5 h-1.5 w-1.5 rounded-full bg-brand" />
                       )}
                     </button>
                   );
@@ -342,29 +338,29 @@ export default function Scheduler({ onItemsChange, onAnnounce, onCommand }: Sche
           {/* New schedule */}
           {form && (
             <form onSubmit={save} className="space-y-3">
-              <h3 className="text-sm font-semibold text-cyan-50">Naya: {KIND[form.kind].label}</h3>
-              <label className="block text-xs text-cyan-200/60">
+              <h3 className="text-sm font-semibold text-stone-50">Naya: {KIND[form.kind].label}</h3>
+              <label className="block text-xs text-stone-400">
                 Kya yaad dilana hai?
                 <input ref={titleRef} className={FIELD} value={form.title} maxLength={200} required placeholder={KIND[form.kind].placeholder} onChange={(event) => update({ title: event.target.value })} />
               </label>
               {form.kind === 'task' && (
-                <label className="block text-xs text-cyan-200/60">
+                <label className="block text-xs text-stone-400">
                   Jarvis us time kya kare?
                   <input className={FIELD} value={form.command} maxLength={500} required placeholder="youtube pe bhajan chalao" onChange={(event) => update({ command: event.target.value })} />
                 </label>
               )}
               <div className="grid grid-cols-2 gap-3">
-                <label className="block text-xs text-cyan-200/60">
+                <label className="block text-xs text-stone-400">
                   Date
                   <input type="date" className={FIELD} value={form.date} min={today} required onChange={(event) => update({ date: event.target.value })} />
                 </label>
-                <label className="block text-xs text-cyan-200/60">
+                <label className="block text-xs text-stone-400">
                   Time
                   <input type="time" className={FIELD} value={form.time} required onChange={(event) => update({ time: event.target.value })} />
                 </label>
               </div>
               <div className="flex items-end gap-3">
-                <label className="block flex-1 text-xs text-cyan-200/60">
+                <label className="block flex-1 text-xs text-stone-400">
                   Repeat
                   <select className={FIELD} value={form.repeat} onChange={(event) => update({ repeat: event.target.value as Repeat })}>
                     {(Object.keys(REPEAT_LABEL) as Repeat[]).map((repeat) => (
@@ -374,8 +370,8 @@ export default function Scheduler({ onItemsChange, onAnnounce, onCommand }: Sche
                     ))}
                   </select>
                 </label>
-                <label className="flex h-[38px] items-center gap-2 text-sm text-cyan-100">
-                  <input type="checkbox" className="accent-cyan-400" checked={form.important} onChange={(event) => update({ important: event.target.checked })} />
+                <label className="flex h-[38px] items-center gap-2 text-sm text-stone-200">
+                  <input type="checkbox" className="accent-brand" checked={form.important} onChange={(event) => update({ important: event.target.checked })} />
                   <Star size={14} className="fill-amber-400 text-amber-400" /> Important
                 </label>
               </div>
@@ -384,7 +380,7 @@ export default function Scheduler({ onItemsChange, onAnnounce, onCommand }: Sche
                   {error}
                 </p>
               )}
-              <button type="submit" disabled={saving} className="w-full rounded-xl bg-[#0e7490] py-2.5 text-sm font-semibold text-white transition hover:bg-[#0e7490] disabled:opacity-60">
+              <button type="submit" disabled={saving} className="w-full rounded bg-brand py-2.5 text-sm font-semibold text-white transition hover:bg-brand-hi disabled:opacity-60">
                 {saving ? 'Save ho raha hai...' : 'Schedule set karo'}
               </button>
             </form>
@@ -392,30 +388,30 @@ export default function Scheduler({ onItemsChange, onAnnounce, onCommand }: Sche
         </div>
 
         {/* Already set */}
-        <h3 className="mb-2 mt-6 text-sm font-semibold text-cyan-50">Set kiye hue ({items.length})</h3>
+        <h3 className="mb-2 mt-6 text-sm font-semibold text-stone-50">Set kiye hue ({items.length})</h3>
         {items.length === 0 ? (
-          <p className="rounded-md bg-cyan-400/5 p-4 text-sm text-cyan-200/60">Abhi kuch set nahi hai.</p>
+          <p className="rounded-md bg-white/5 p-4 text-sm text-stone-400">Abhi kuch set nahi hai.</p>
         ) : (
           <ul className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
             {items.map((item) => {
               const { Icon, label } = KIND[item.kind];
               return (
-                <li key={item.id} className="flex items-start gap-3 rounded-md border border-cyan-400/20 bg-cyan-400/5 p-3">
-                  <Icon size={18} className="mt-0.5 shrink-0 text-cyan-300" aria-label={label} />
+                <li key={item.id} className="flex items-start gap-3 rounded-md border border-white/10 bg-white/5 p-3">
+                  <Icon size={18} className="mt-0.5 shrink-0 text-orange-400" aria-label={label} />
                   <div className="min-w-0 flex-1">
-                    <p className="break-words text-sm font-semibold text-cyan-50">
+                    <p className="break-words text-sm font-semibold text-stone-50">
                       {item.important && <Star size={12} className="mr-1 inline fill-amber-400 text-amber-400" aria-label="Important" />}
                       {item.title}
                     </p>
-                    <p className="text-xs text-cyan-200/60">{formatWhen(item.at)}</p>
-                    {item.command && <p className="truncate text-xs text-cyan-200/60">→ {item.command}</p>}
+                    <p className="text-xs text-stone-400">{formatWhen(item.at)}</p>
+                    {item.command && <p className="truncate text-xs text-stone-400">→ {item.command}</p>}
                     {item.repeat !== 'none' && (
-                      <p className="mt-0.5 flex items-center gap-1 text-xs text-cyan-300">
+                      <p className="mt-0.5 flex items-center gap-1 text-xs text-orange-400">
                         <Repeat2 size={12} /> {REPEAT_LABEL[item.repeat]}
                       </p>
                     )}
                   </div>
-                  <button type="button" onClick={() => void remove(item)} aria-label={`Delete ${item.title}`} className="rounded-full p-1.5 text-cyan-200/60 hover:bg-red-500/10 hover:text-red-500">
+                  <button type="button" onClick={() => void remove(item)} aria-label={`Delete ${item.title}`} className="rounded-full p-1.5 text-stone-400 hover:bg-red-500/10 hover:text-red-500">
                     <Trash2 size={15} />
                   </button>
                 </li>
@@ -434,23 +430,23 @@ export default function Scheduler({ onItemsChange, onAnnounce, onCommand }: Sche
           }}
           onClose={() => dismiss(current)}
           aria-labelledby="due-title"
-          className="m-auto w-[min(400px,calc(100vw-2rem))] rounded-lg bg-[#06131a] p-6 text-center text-cyan-50 shadow-2xl backdrop:bg-black/70"
+          className="m-auto w-[min(400px,calc(100vw-2rem))] rounded-lg bg-[#131416] p-6 text-center text-stone-50 shadow-2xl backdrop:bg-black/70"
         >
-          <span className="mx-auto mb-3 flex h-14 w-14 items-center justify-center rounded-full bg-cyan-400/15 text-cyan-300">
+          <span className="mx-auto mb-3 flex h-14 w-14 items-center justify-center rounded-full bg-white/10 text-orange-400">
             <AlarmClock size={28} />
           </span>
-          <p className="text-xs font-semibold uppercase tracking-wide text-cyan-200/60">
+          <p className="text-xs font-semibold uppercase tracking-wide text-stone-400">
             {current.missed ? 'Miss ho gaya tha' : KIND[current.item.kind].label}
           </p>
-          <h2 id="due-title" className="my-1 break-words text-xl font-bold text-cyan-50">
+          <h2 id="due-title" className="my-1 break-words text-xl font-bold text-stone-50">
             {current.item.title}
           </h2>
-          <p className="mb-5 text-sm text-cyan-200/60">{formatWhen(current.item.at)}</p>
+          <p className="mb-5 text-sm text-stone-400">{formatWhen(current.item.at)}</p>
           <div className="flex gap-2">
-            <button type="button" onClick={() => void snooze(current)} className="flex-1 rounded-xl bg-cyan-400/10 py-2.5 text-sm font-semibold text-cyan-100">
+            <button type="button" onClick={() => void snooze(current)} className="flex-1 rounded bg-white/5 py-2.5 text-sm font-semibold text-stone-200">
               5 min baad
             </button>
-            <button type="button" autoFocus onClick={() => dismiss(current)} className="flex-1 rounded-xl bg-[#0e7490] py-2.5 text-sm font-semibold text-white">
+            <button type="button" autoFocus onClick={() => dismiss(current)} className="flex-1 rounded bg-brand py-2.5 text-sm font-semibold text-white">
               Theek hai
             </button>
           </div>

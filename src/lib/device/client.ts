@@ -52,6 +52,8 @@ async function askAgent(op: AgentOp, payload: object = {}, signal?: AbortSignal)
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ op, payload }),
     signal,
+    // The last report of a page that is being closed
+    keepalive: op === 'page',
   };
   let request: Request;
   try {
@@ -63,6 +65,26 @@ async function askAgent(op: AgentOp, payload: object = {}, signal?: AbortSignal)
   const response = await fetch(request);
   if (!response.ok) throw new Error('The PC agent was started for another site.');
   return response.json();
+}
+
+const PAGE_REPORT_MS = 20_000;
+
+/** Tells the agent that a Jarvis page is open, so the Windows app leaves claps to it. Returns the clean-up. */
+export function reportPage(): () => void {
+  const report = (open: boolean) => {
+    if (isAgentEnabled()) void askAgent('page', { open }, open ? AbortSignal.timeout(4_000) : undefined).catch(() => {});
+  };
+  const leave = () => report(false);
+  const back = () => report(true);
+  report(true);
+  const timer = setInterval(back, PAGE_REPORT_MS);
+  window.addEventListener('pagehide', leave);
+  window.addEventListener('pageshow', back);
+  return () => {
+    clearInterval(timer);
+    window.removeEventListener('pagehide', leave);
+    window.removeEventListener('pageshow', back);
+  };
 }
 
 async function ping(timeoutMs: number): Promise<boolean> {

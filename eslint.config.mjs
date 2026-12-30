@@ -16,6 +16,9 @@ const eslintConfig = defineConfig([
     "next-env.d.ts",
     // Built by scripts/build-agent.mjs
     "public/jarvis-agent.cjs",
+    "desktop-agent/src/listener.js",
+    "desktop-agent/dist/**",
+    "public/hand-tracking/**",
   ]),
 ]);
 

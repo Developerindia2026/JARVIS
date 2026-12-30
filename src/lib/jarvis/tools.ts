@@ -3,12 +3,14 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { tool, type ToolSet } from 'ai';
 import { z } from 'zod';
+import type { Point } from '@/lib/daily/geo';
 import type { Report } from '@/lib/report';
 import { MEDIA_ACTIONS, SETTINGS_PAGES } from './commands';
 import * as computer from './computer';
 import { askFirst } from './confirmations';
 import * as policy from './policy';
 import { openSite } from './site';
+import { sendWhatsApp } from './whatsapp';
 
 /** State of one request, shared by all tools. */
 export type TurnContext = {
@@ -21,6 +23,8 @@ export type TurnContext = {
   newTabAllowed: boolean;
   /** The user gave full permission: nothing waits for a yes. What policy.ts forbids stays forbidden. */
   fullAccess: boolean;
+  /** Position of the user, only when the message needs it and the browser may share it */
+  location?: Point;
   /** Popups to show; emptied by the agent */
   reports: Report[];
 };
@@ -81,6 +85,9 @@ export function createComputerTools(turn: TurnContext): ToolSet {
     return `${done}: ${url}. Done, do not open it again.${note}`;
   };
 
+  // A repeated call must not send the message twice
+  const messaged = new Set<string>();
+
   return {
     open_website: tool({
       description:
@@ -94,6 +101,25 @@ export function createComputerTools(turn: TurnContext): ToolSet {
         'Play a song or video on YouTube, in the YouTube tab that is already open. Call it once. Take the title from the conversation when the user says "this song".',
       inputSchema: z.object({ query: z.string().describe('Song or video title, with the artist if known') }),
       execute: safely(async ({ query }) => openPage(await computer.findYouTubeVideo(query))),
+    }),
+
+    send_whatsapp: tool({
+      description:
+        'Open WhatsApp Web and send a message to a contact, group or phone number. Does everything by itself: finds the chat, types, sends and checks. Call it once per recipient.',
+      inputSchema: z.object({
+        to: z.string().min(1).max(100).describe('Name as the user said it, without "ko"/"to", in the script they used; or a phone number'),
+        text: z.string().min(1).max(4_000).describe('The exact words of the user for the message. Never put the name of the recipient, a greeting or an emoji in front or behind. "mummy ko msg bhejo ki main late aaunga" → "main late aaunga"'),
+      }),
+      execute: safely(async ({ to, text }) =>
+        perform(false, `WhatsApp message bhejna hai ${to} ko: "${text}"`, async () => {
+          const key = `${to.trim().toLowerCase()}\n${text}`;
+          if (messaged.has(key)) return 'Already handled. Do not send it again.';
+          messaged.add(key);
+          const result = await sendWhatsApp(to.trim(), text);
+          if (result.sent === false) messaged.delete(key);
+          return JSON.stringify(result);
+        })
+      ),
     }),
 
     open_app: tool({

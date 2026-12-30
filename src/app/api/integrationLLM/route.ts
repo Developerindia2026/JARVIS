@@ -9,13 +9,14 @@ import { runInstantCommand } from '@/lib/jarvis/instant';
 import { isComputerAccessAllowed, isSameOrigin } from '@/lib/jarvis/policy';
 import type { TurnContext } from '@/lib/jarvis/tools';
 import { wantsNewTab } from '@/lib/mcp/tabs';
+import { readPoint } from '@/lib/daily/geo';
 import { getSession } from '@/lib/session';
 import { retrieveContext } from '@/lib/vector/retrieve';
 import type { LookProblem, Vision } from '@/lib/vision/look';
 
 /**
  * POST /api/integrationLLM
- * Body:   { message, history?: { role, text }[], documentId?, voice?, vision?, device? }
+ * Body:   { message, history?: { role, text }[], documentId?, voice?, vision?, location?, device? }
  * Answer: one JSON object per line, sent as soon as it is known:
  *   {"type":"status","text":"..."}   what Jarvis is doing
  *   {"type":"text","text":"..."}     next piece of the reply
@@ -42,11 +43,12 @@ const LOOK_PROBLEMS: Record<LookProblem, string> = {
 
 /** The picture from the camera or screen of the user (lib/vision). */
 function readVision(value: unknown): Vision {
-  const { look, image, problem } = (value ?? {}) as Vision;
+  const { look, image, problem, drawing } = (value ?? {}) as Vision;
   return {
     look: look === 'camera' || look === 'screen' ? look : undefined,
     image: readImage(image),
     problem: problem === 'camera-blocked' || problem === 'camera-missing' || problem === 'screen-unavailable' ? problem : undefined,
+    drawing: typeof drawing === 'string' ? drawing.slice(0, 1_000) : undefined,
   };
 }
 
@@ -96,6 +98,7 @@ export async function POST(request: Request) {
       newTabAllowed: wantsNewTab(message),
       fullAccess: readDeviceInfo(body.device).fullAccess,
       reports: [],
+      location: readPoint(body.location),
     };
     let prompt = message;
     let approvedResult = '';

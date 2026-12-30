@@ -194,7 +194,7 @@ export default function ExtensionPrompt({ onDesktopApp }: { onDesktopApp: (insta
       <button
         type="button"
         onClick={download}
-        className="flex min-h-11 w-full items-center justify-center gap-2 border border-cyan-400/40 px-4 text-sm font-semibold text-cyan-100 transition hover:bg-cyan-400/10"
+        className="flex min-h-11 w-full items-center justify-center gap-2 border border-white/20 px-4 text-sm font-semibold text-stone-200 transition hover:bg-white/5"
       >
         PC Agent download karo <Download size={15} />
       </button>
@@ -213,10 +213,10 @@ export default function ExtensionPrompt({ onDesktopApp }: { onDesktopApp: (insta
         onClick={() => setOpen(true)}
         aria-label={label}
         title={label}
-        className="hud-icon-button relative"
+        className="nav-item"
       >
-        <Puzzle size={18} />
-        {!ready && <span aria-hidden className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-amber-400" />}
+        <Puzzle size={18} /> <span className="nav-label">PC connection</span>
+        {!ready && <span aria-hidden className="absolute right-1.5 top-1.5 h-2 w-2 lg:right-3 lg:top-3.5 rounded-full bg-amber-400" />}
       </button>
 
       {open && (
@@ -227,7 +227,7 @@ export default function ExtensionPrompt({ onDesktopApp }: { onDesktopApp: (insta
             setOpen(false);
           }}
           aria-labelledby="extension-title"
-          className="hud-dialog m-auto max-h-[calc(100dvh-2rem)] w-[min(480px,calc(100vw-2rem))] max-w-none overflow-hidden bg-transparent text-cyan-50"
+          className="hud-dialog m-auto max-h-[calc(100dvh-2rem)] w-[min(480px,calc(100vw-2rem))] max-w-none overflow-hidden bg-transparent text-stone-50"
         >
           <div className="hud-frame flex max-h-[inherit] flex-col overflow-y-auto p-5 sm:p-6">
             <div className="flex items-start justify-between gap-4">
@@ -240,7 +240,7 @@ export default function ExtensionPrompt({ onDesktopApp }: { onDesktopApp: (insta
             </div>
 
             <div className="mt-3 flex items-center gap-4" aria-live="polite">
-              <span className={`flex h-12 w-12 shrink-0 items-center justify-center border ${installed ? 'border-emerald-400/50 bg-emerald-400/10 text-emerald-300' : 'border-cyan-400/40 bg-cyan-400/10 text-cyan-300'}`}>
+              <span className={`flex h-12 w-12 shrink-0 items-center justify-center border ${installed ? 'border-emerald-400/50 bg-emerald-400/10 text-emerald-300' : 'border-white/20 bg-white/5 text-orange-400'}`}>
                 {installed ? <Check size={24} /> : <Puzzle size={24} />}
               </span>
               <h2 id="extension-title" className="font-[family-name:var(--font-display)] text-xl font-bold leading-snug">
@@ -248,7 +248,7 @@ export default function ExtensionPrompt({ onDesktopApp }: { onDesktopApp: (insta
               </h2>
             </div>
 
-            <p className="mt-3 text-sm leading-relaxed text-cyan-100/80">
+            <p className="mt-3 text-sm leading-relaxed text-stone-200/80">
               {installed
                 ? hasToken
                   ? 'Chrome bhi bina "Allow" page ke connect hoga.'
@@ -262,7 +262,7 @@ export default function ExtensionPrompt({ onDesktopApp }: { onDesktopApp: (insta
 
             {installed && !hasToken && !oldAgent && (
               <form onSubmit={(event) => void saveToken(event)} className="mt-4 space-y-3">
-                <p className="text-sm text-cyan-100/80">
+                <p className="text-sm text-stone-200/80">
                   Chrome mein upar Extensions (puzzle) icon dabao, &quot;Playwright Extension&quot; kholo, aur &quot;Token&quot; ke saamne copy button dabao.
                 </p>
                 <label className="block text-sm font-semibold" htmlFor="extension-token">
@@ -274,7 +274,7 @@ export default function ExtensionPrompt({ onDesktopApp }: { onDesktopApp: (insta
                   autoComplete="off"
                   value={token}
                   onChange={(event) => setToken(event.target.value)}
-                  className="min-h-11 w-full border border-cyan-400/40 bg-transparent px-3 text-sm"
+                  className="min-h-11 w-full border border-white/20 bg-transparent px-3 text-sm"
                 />
                 {tokenState === 'failed' && (
                   <p role="alert" className="border-l-2 border-amber-400 bg-amber-400/10 p-3 text-sm text-amber-100">
@@ -283,7 +283,7 @@ export default function ExtensionPrompt({ onDesktopApp }: { onDesktopApp: (insta
                 )}
                 <button
                   disabled={!token.trim() || tokenState === 'saving'}
-                  className="min-h-11 w-full border border-cyan-400/40 px-4 text-sm font-semibold text-cyan-100 transition hover:bg-cyan-400/10 disabled:opacity-60"
+                  className="min-h-11 w-full border border-white/20 px-4 text-sm font-semibold text-stone-200 transition hover:bg-white/5 disabled:opacity-60"
                 >
                   {tokenState === 'saving' ? 'Save ho raha hai...' : 'Token save karo'}
                 </button>
@@ -299,11 +299,11 @@ export default function ExtensionPrompt({ onDesktopApp }: { onDesktopApp: (insta
                   setFullAccess(event.target.checked);
                   setFullAccessState(isFullAccess());
                 }}
-                className="mt-1 h-4 w-4 accent-cyan-400"
+                className="mt-1 h-4 w-4 accent-brand"
               />
               <span>
                 <span className="font-semibold">Full access: bina puche kaam karo</span>
-                <span className="block text-cyan-100/70">
+                <span className="block text-stone-200/70">
                   Jarvis files badalna, delete karna (Recycle Bin), commands aur shutdown bhi bina &quot;haan&quot; ke karega. Band karoge to pehle puchega.
                 </span>
               </span>
@@ -317,11 +317,11 @@ export default function ExtensionPrompt({ onDesktopApp }: { onDesktopApp: (insta
                   setCheckinOn(event.target.checked);
                   setCheckinState(isCheckinOn());
                 }}
-                className="mt-1 h-4 w-4 accent-cyan-400"
+                className="mt-1 h-4 w-4 accent-brand"
               />
               <span>
                 <span className="font-semibold">Khud se haal-chaal poocho</span>
-                <span className="block text-cyan-100/70">
+                <span className="block text-stone-200/70">
                   Voice mode mein aap chup ho to Jarvis khud baat shuru karega. Camera on ho to chehre ke haav-bhav dekhne ke liye ek photo AI provider ko jaati hai.
                 </span>
               </span>
@@ -348,16 +348,16 @@ export default function ExtensionPrompt({ onDesktopApp }: { onDesktopApp: (insta
                 <ol className="mt-5 space-y-3">
                   {(hosted ? HOSTED_STEPS : STEPS).map(([title, text], index) => (
                     <li key={title} className="flex gap-3">
-                      <span className="flex h-6 w-6 shrink-0 items-center justify-center border border-cyan-400/40 font-mono text-xs text-cyan-300">{index + 1}</span>
+                      <span className="flex h-6 w-6 shrink-0 items-center justify-center border border-white/20 font-mono text-xs text-orange-400">{index + 1}</span>
                       <div>
                         <p className="text-sm font-semibold">{title}</p>
-                        <p className="text-sm text-cyan-100/70">{text}</p>
+                        <p className="text-sm text-stone-200/70">{text}</p>
                       </div>
                     </li>
                   ))}
                 </ol>
                 {hosted && (
-                  <p className="mt-4 text-xs leading-relaxed text-cyan-100/70">
+                  <p className="mt-4 text-xs leading-relaxed text-stone-200/70">
                     Agent sirf Windows par chalta hai aur sirf is site ki baat maanta hai. Band karne ke liye uski window band kar do.
                   </p>
                 )}
@@ -367,7 +367,7 @@ export default function ExtensionPrompt({ onDesktopApp }: { onDesktopApp: (insta
             <div className="mt-6 flex flex-col gap-2">
               {installed ? (
                 <form method="dialog">
-                  <button className="min-h-11 w-full bg-cyan-400 px-4 text-sm font-bold text-[#02141b] transition hover:bg-cyan-300">Shuru karo</button>
+                  <button className="min-h-11 w-full bg-brand px-4 text-sm font-bold text-white transition hover:bg-brand-hi">Shuru karo</button>
                 </form>
               ) : (
                 <>
@@ -377,7 +377,7 @@ export default function ExtensionPrompt({ onDesktopApp }: { onDesktopApp: (insta
                     target="_blank"
                     rel="noopener noreferrer"
                     onClick={() => setStoreOpened(true)}
-                    className="flex min-h-11 items-center justify-center gap-2 bg-cyan-400 px-4 text-sm font-bold text-[#02141b] transition hover:bg-cyan-300"
+                    className="flex min-h-11 items-center justify-center gap-2 bg-brand px-4 text-sm font-bold text-white transition hover:bg-brand-hi"
                   >
                     Extension install karo <ExternalLink size={15} />
                   </a>
@@ -385,14 +385,14 @@ export default function ExtensionPrompt({ onDesktopApp }: { onDesktopApp: (insta
                     <>
                       <InstallApp
                         label="Windows app install karo (aasaan tareeka)"
-                        className="flex min-h-11 w-full items-center justify-center gap-2 border border-cyan-400/40 px-4 text-sm font-semibold text-cyan-100 transition hover:bg-cyan-400/10"
+                        className="flex min-h-11 w-full items-center justify-center gap-2 border border-white/20 px-4 text-sm font-semibold text-stone-200 transition hover:bg-white/5"
                       />
                       {downloadButton}
                       <button
                         type="button"
                         onClick={() => void connect()}
                         disabled={connecting}
-                        className="min-h-11 border border-cyan-400/40 px-4 text-sm font-semibold text-cyan-100 transition hover:bg-cyan-400/10 disabled:opacity-60"
+                        className="min-h-11 border border-white/20 px-4 text-sm font-semibold text-stone-200 transition hover:bg-white/5 disabled:opacity-60"
                       >
                         {connecting ? 'Agent se connect ho raha hai...' : 'Connect karo'}
                       </button>
@@ -404,12 +404,12 @@ export default function ExtensionPrompt({ onDesktopApp }: { onDesktopApp: (insta
                     </>
                   )}
                   {waiting && (
-                    <p role="status" className="py-1 text-center text-sm text-cyan-200">
+                    <p role="status" className="py-1 text-center text-sm text-stone-300">
                       Install hone ka intezaar hai...
                     </p>
                   )}
                   <form method="dialog">
-                    <button className="min-h-10 w-full px-4 text-sm text-cyan-100/70 transition hover:text-cyan-50">Baad mein</button>
+                    <button className="min-h-10 w-full px-4 text-sm text-stone-200/70 transition hover:text-stone-50">Baad mein</button>
                   </form>
                 </>
               )}

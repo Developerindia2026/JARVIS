@@ -15,8 +15,8 @@ export function CameraButton() {
       ? 'Camera blocked hai: address bar ke icon se Allow karo'
       : 'Camera chalu karo';
   return (
-    <button type="button" onClick={() => void camera.toggle()} aria-pressed={on} aria-label={label} title={label} className="hud-icon-button">
-      {on ? <Video size={18} /> : <VideoOff size={18} />}
+    <button type="button" onClick={() => void camera.toggle()} aria-pressed={on} aria-label={label} title={label} className="nav-item">
+      {on ? <Video size={18} /> : <VideoOff size={18} />} <span className="nav-label">Camera</span>
     </button>
   );
 }
@@ -31,7 +31,7 @@ export function CameraPreview() {
 
   if (state !== 'on') return null;
   return (
-    <div className="absolute right-3 top-3 z-20 w-32 border border-cyan-400/40 bg-[#02090d] sm:w-44">
+    <div className="absolute right-3 top-3 z-20 w-32 border border-white/20 bg-[#0a0b0c] sm:w-44">
       <video ref={videoRef} autoPlay muted playsInline aria-label="Aapka camera" className="block aspect-video w-full -scale-x-100 object-cover" />
       <button
         type="button"

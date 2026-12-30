@@ -1,0 +1,50 @@
+# Builds Jarvis-Setup.exe and publishes it as the latest GitHub release.
+# The install button of the hosted site (src/app/api/desktop/route.ts) downloads it from there.
+name: Desktop release
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "desktop-agent/**"
+      - ".github/workflows/desktop-release.yml"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: desktop-release
+
+jobs:
+  release:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      # Only esbuild is needed from the site, so its large native downloads are skipped
+      - run: npm ci --ignore-scripts
+      - run: npm ci --prefix desktop-agent
+      - run: npm run build:desktop
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          file=desktop-agent/dist/Jarvis-Setup.exe
+          version=$(node -p "require('./desktop-agent/package.json').version")
+          tag="desktop-v$version"
+          if gh release view "$tag" > /dev/null 2>&1; then
+            gh release upload "$tag" "$file" --clobber
+          else
+            gh release create "$tag" "$file" --target "$GITHUB_SHA" --latest \
+              --title "Jarvis for Windows $version" \
+              --notes "Download and open Jarvis-Setup.exe. Google Chrome is needed for voice and browser control."
+          fi

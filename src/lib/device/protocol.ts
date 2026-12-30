@@ -9,7 +9,7 @@ export const AGENT_PORT = 47615;
 export const AGENT_URL = `http://127.0.0.1:${AGENT_PORT}/`;
 
 /** Increase it when src/agent or the code it uses changes. A running agent gets the new code at its next start. */
-export const AGENT_VERSION = 3;
+export const AGENT_VERSION = 4;
 
 /**
  * The oldest agent this site still works with. Increase it only when the page or the server
@@ -20,7 +20,12 @@ export const MIN_AGENT_VERSION = 2;
 /** Answer to `ping`. Version 2 sends only the version. */
 export type AgentHello = { version: number; browserToken?: boolean; /** It belongs to the Windows app (desktop-agent) */ desktop?: boolean };
 
-export type AgentOp = 'ping' | 'status' | 'browser_token' | 'screen' | 'instant' | 'browser_tools' | 'tool' | 'confirm';
+/** Is a Jarvis page open? The page reports it, and the Windows app asks before it reacts to a clap. */
+export type PageState = { open: boolean };
+/** Browsers slow down the timers of hidden pages to one per minute */
+export const PAGE_VALID_MS = 90_000;
+
+export type AgentOp = 'ping' | 'page' | 'status' | 'browser_token' | 'screen' | 'instant' | 'browser_tools' | 'tool' | 'confirm';
 export type DeviceOp = AgentOp | 'open';
 
 export type DeviceCall = { type: 'call'; id: string; op: DeviceOp; payload: Record<string, unknown> };

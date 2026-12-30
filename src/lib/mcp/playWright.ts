@@ -40,7 +40,12 @@ const ALLOWED_TOOLS = new Set([
 ]);
 
 type Client = Awaited<ReturnType<typeof createMCPClient>>;
-type Connection = { client: Client; tools: ToolSet };
+/** `runCode` is for fixed scripts of Jarvis only (runInPage). The AI model never gets it. */
+type Connection = { client: Client; tools: ToolSet; runCode?: ToolSet[string] };
+type BrowserResult = { isError?: boolean; content?: unknown };
+type Run = (input: object, options: object) => Promise<BrowserResult>;
+
+const RUN_CODE = 'browser_run_code_unsafe';
 
 const shared = globalThis as typeof globalThis & {
   _jarvisBrowser?: Promise<Connection> | null;
@@ -213,9 +218,9 @@ async function connect(): Promise<Connection> {
     const all = await client.tools();
     const connection: Connection = { client, tools: {} };
     for (const [name, definition] of Object.entries(all)) {
-      if (!ALLOWED_TOOLS.has(name)) continue;
+      if (!ALLOWED_TOOLS.has(name) && name !== RUN_CODE) continue;
       const execute = definition.execute;
-      connection.tools[name] = {
+      const wrapped = {
         ...definition,
         execute: async (input: never, options: never) => {
           shared._jarvisBrowserUsedAt = Date.now();
@@ -240,6 +245,8 @@ async function connect(): Promise<Connection> {
           }
         },
       } as ToolSet[string];
+      if (name === RUN_CODE) connection.runCode = wrapped;
+      else connection.tools[name] = wrapped;
     }
     if (!Object.keys(connection.tools).length) {
       throw new Error('The server has no browser tools.');
@@ -260,4 +267,26 @@ export async function getBrowserTools(): Promise<ToolSet> {
     throw error;
   });
   return (await shared._jarvisBrowser).tools;
+}
+
+const options = { toolCallId: 'jarvis', messages: [] };
+
+/** One browser tool, called by Jarvis itself. */
+export async function callBrowser(name: string, input: Record<string, unknown>): Promise<BrowserResult> {
+  const execute = (await getBrowserTools())[name]?.execute as Run | undefined;
+  if (!execute) throw new Error(`The browser has no tool "${name}".`);
+  return execute(input, options);
+}
+
+/** Runs a script of Jarvis with the current tab as `page`. Never pass code from the AI model or a web page. */
+export async function runInPage<Value>(code: string): Promise<Value> {
+  await getBrowserTools();
+  const execute = shared._jarvisConnection?.runCode?.execute as Run | undefined;
+  if (!execute) throw new BrowserUnavailableError('The Playwright MCP server cannot run scripts.');
+  // Encoded, so that the answer is found in the text and cannot be confused with the script
+  const answer = await execute({ code: `async (page) => 'JARVIS<' + encodeURIComponent(JSON.stringify(await (${code})(page))) + '>'` }, options);
+  const text = (Array.isArray(answer.content) ? answer.content : []).map((part) => part?.text ?? '').join('\n');
+  const found = /JARVIS<(%7B[^>]*)>/.exec(text);
+  if (answer.isError || !found) throw new Error(`The page did not answer: ${text.slice(0, 300)}`);
+  return JSON.parse(decodeURIComponent(found[1])) as Value;
 }

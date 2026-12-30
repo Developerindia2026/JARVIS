@@ -16,6 +16,13 @@ let starting: Promise<CameraState> | null = null;
 let startedAt = 0;
 /** Voice mode wants the camera on; otherwise it is turned off after one picture. */
 let wanted = false;
+/** The camera drawer needs it, also without voice mode */
+let held = false;
+let rate = 30;
+/** Smaller pictures are enough for the drawer, and much less work for the computer */
+const size = () => (held ? { width: { ideal: 640 }, height: { ideal: 360 }, frameRate: { ideal: rate } } : { width: { ideal: 1280 }, height: { ideal: 720 } });
+const fit = () => void stream?.getVideoTracks()[0]?.applyConstraints(size()).catch(() => {});
+const isNeeded = () => wanted || held;
 const listeners = new Set<() => void>();
 
 function setState(next: CameraState): void {
@@ -54,7 +61,7 @@ function open(): Promise<CameraState> {
     setState('starting');
     flag.set(ASKED_KEY, true);
     try {
-      stream = await navigator.mediaDevices.getUserMedia({ video: { width: { ideal: 1280 }, height: { ideal: 720 } } });
+      stream = await navigator.mediaDevices.getUserMedia({ video: size() });
       startedAt = Date.now();
       // Unplugged, or permission taken back
       stream.getVideoTracks()[0].addEventListener('ended', close);
@@ -90,18 +97,36 @@ export const camera = {
     if (flag.has(OFF_KEY)) return;
     const allowed = await permission();
     if (allowed === 'granted' || (allowed === 'prompt' && !flag.has(ASKED_KEY))) await open();
-    if (!wanted) close();
+    if (!isNeeded()) close();
   },
   end(): void {
     wanted = false;
-    if (state !== 'starting') close();
+    if (!held && state !== 'starting') close();
+  },
+
+  /** The camera drawer was opened: a clear wish of the user, so it may ask for permission. */
+  async hold(): Promise<void> {
+    held = true;
+    if (state === 'on') fit();
+    await open();
+    if (!isNeeded()) close();
+  },
+  /** Fewer pictures per second in the drawer, for a computer without a graphics card */
+  slowDown(): void {
+    rate = 10;
+    if (held) fit();
+  },
+  release(): void {
+    held = false;
+    if (!wanted && state !== 'starting') close();
+    else fit();
   },
 
   /** The first connection: ask now, so that no question interrupts the user later. */
   async askOnce(): Promise<void> {
     if (flag.has(ASKED_KEY) || flag.has(OFF_KEY) || (await permission()) !== 'prompt') return;
     await open();
-    if (!wanted) close();
+    if (!isNeeded()) close();
   },
 
   /** The button of the user. Off stays off, also in the next voice session. */
@@ -127,7 +152,7 @@ export const camera = {
       console.warn('[camera] No picture:', error);
       return null;
     } finally {
-      if (!wanted) close();
+      if (!isNeeded()) close();
     }
   },
 };
@@ -142,7 +167,11 @@ export async function readFrame(track: MediaStreamTrack, maxWidth = MAX_WIDTH): 
   const canvas = new OffscreenCanvas(Math.round(frame.width * scale), Math.round(frame.height * scale));
   canvas.getContext('2d')!.drawImage(frame, 0, 0, canvas.width, canvas.height);
   frame.close();
-  const bytes = new Uint8Array(await (await canvas.convertToBlob({ type: 'image/jpeg', quality: 0.8 })).arrayBuffer());
+  return toBase64(await canvas.convertToBlob({ type: 'image/jpeg', quality: 0.8 }));
+}
+
+export async function toBase64(blob: Blob): Promise<string> {
+  const bytes = new Uint8Array(await blob.arrayBuffer());
   let binary = '';
   for (let i = 0; i < bytes.length; i += 32_768) binary += String.fromCharCode(...bytes.subarray(i, i + 32_768));
   return btoa(binary);

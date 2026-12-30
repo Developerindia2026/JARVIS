@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import type { NextConfig } from "next";
 
 /**
@@ -53,7 +54,16 @@ const TTS_FILES = [
   "./models/tts/**/*",
 ];
 
+/** Version of the hand tracking library: name of its folder in public/ (scripts/prepare-hand-tracking.mjs) */
+const handTracking: string = JSON.parse(readFileSync("./node_modules/@mediapipe/tasks-vision/package.json", "utf8")).version;
+
 const nextConfig: NextConfig = {
+  env: { NEXT_PUBLIC_HAND_TRACKING: handTracking },
+  // 21 MB that never change: downloaded once per browser
+  headers: async () => [
+    { source: "/hand-tracking/:path*", headers: [{ key: "Cache-Control", value: "public, max-age=31536000, immutable" }] },
+  ],
+
   cacheComponents: true,
   partialPrefetching: true,
   reactCompiler: true,

@@ -12,10 +12,16 @@ export class VoicePlayer {
   private playing = false;
   private stopCurrent: (() => void) | null = null;
   private retryAt = 0;
+  private prepared = new Map<string, Promise<AudioBuffer | null>>();
 
   /** Loads the voice on the server, so the first sentence does not wait for it. */
   warmUp(): void {
     void fetch('/api/tts', { method: 'POST', body: '{}' }).catch(() => {});
+  }
+
+  /** Loads sentences in advance, so that say() starts at once. Replaces what was prepared before. */
+  prefetch(sentences: string[]): void {
+    this.prepared = new Map(sentences.map((text) => [text, this.prepared.get(text) ?? this.load(text)]));
   }
 
   /** Call from a click: the browser allows sound only after one. */
@@ -43,7 +49,9 @@ export class VoicePlayer {
 
   /** onEnd is always called exactly once, also after cancel() or an error. */
   say(text: string, callbacks: Callbacks): void {
-    this.queue.push({ text, ...callbacks });
+    const audio = this.prepared.get(text);
+    this.prepared.delete(text);
+    this.queue.push({ text, audio, ...callbacks });
     if (this.playing) this.prepareNext();
     else void this.run();
   }

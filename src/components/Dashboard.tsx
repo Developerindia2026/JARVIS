@@ -6,6 +6,7 @@
 
 import {
   Fragment,
+  memo,
   useCallback,
   useEffect,
   useRef,
@@ -14,26 +15,32 @@ import {
   type KeyboardEvent,
   type ReactNode,
 } from 'react';
-import { display } from '@/lib/fonts';
-import axios from 'axios';
+import dynamic from 'next/dynamic';
+import { getJson, HttpError, postJson } from '@/lib/http';
 import { CameraButton, CameraPreview } from './CameraView';
 import InstallApp from './InstallApp';
 import JarvisVoice, { type VoiceHandle } from './wakeJarvis';
 import Scheduler from './Scheduler';
 import ExtensionPrompt from './ExtensionPrompt';
-import { ArrowUp, ExternalLink, FileText, LogOut, Plus, UserRound } from 'lucide-react';
+import { ArrowUp, ExternalLink, FileText, LogOut, PencilRuler, Plus, UserRound } from 'lucide-react';
 import type { WidgetPhase } from './JarvisWidget';
-import HudCore from './hud/HudCore';
-import { LeftPanels, RightPanels, type LogEntry } from './hud/HudPanels';
-import ReportDialog from './hud/ReportDialog';
+import Globe from './hud/Globe';
+import Widgets from './hud/Widgets';
 import type { Report } from '@/lib/report';
-import type { ScheduleItem } from '@/lib/schedule/time';
 import FileUpload from './fileUpload';
 import { getGreeting } from '@/lib/greeting';
-import { isAgentEnabled } from '@/lib/device/client';
+import { isAgentEnabled, reportPage } from '@/lib/device/client';
 import { checkIn } from '@/lib/checkin';
 import { camera } from '@/lib/vision/camera';
 import { askJarvis, type HistoryItem } from '@/lib/jarvisClient';
+import { normalizeCommand } from '@/lib/jarvis/commands';
+import { board } from '@/lib/drawer/board';
+import { saveDrawing } from '@/lib/drawer/client';
+import { parseDrawerCommand, type DrawerCommand } from '@/lib/drawer/commands';
+
+// Hand tracking is large, so it is loaded only when the drawer opens
+const CameraDrawer = dynamic(() => import('./CameraDrawer'), { ssr: false });
+const ReportDialog = dynamic(() => import('./hud/ReportDialog'), { ssr: false });
 // ============================================================
 // 2. STATIC DATA
 // ============================================================
@@ -57,12 +64,12 @@ const SUGGESTIONS = [
     prompt: 'React aur Vue ki comparison report banao',
   },
   {
-    title: 'Plan my day',
-    prompt: 'Help me plan a productive day with 3 tasks.',
+    title: 'Rasta aur doori',
+    prompt: 'India Gate Delhi se Taj Mahal Agra kitni door hai, rasta dikhao',
   },
   {
-    title: 'Get ideas',
-    prompt: 'Give me 5 creative project ideas for a portfolio.',
+    title: 'Mere aas paas',
+    prompt: 'Mere paas petrol pump dikhao',
   },
 ];
 
@@ -88,7 +95,7 @@ function renderInline(text: string): ReactNode[] {
     .map((part, index) => {
       if (part.startsWith('**') && part.endsWith('**')) {
         return (
-          <strong key={index} className="font-semibold text-cyan-50">
+          <strong key={index} className="font-semibold text-stone-50">
             {part.slice(2, -2)}
           </strong>
         );
@@ -97,7 +104,7 @@ function renderInline(text: string): ReactNode[] {
         return (
           <code
             key={index}
-            className="rounded-md bg-cyan-400/10 px-1.5 py-0.5 font-mono text-[0.88em] text-cyan-300"
+            className="rounded-md bg-white/5 px-1.5 py-0.5 font-mono text-[0.88em] text-orange-400"
           >
             {part.slice(1, -1)}
           </code>
@@ -158,14 +165,14 @@ function FormattedMessage({ text }: { text: string }) {
         blocks.push(
           <div
             key={`code-${blocks.length}`}
-            className="mb-3 min-w-0 overflow-hidden rounded-xl border border-cyan-400/20 bg-[#030b10] last:mb-0"
+            className="mb-3 min-w-0 overflow-hidden rounded-xl border border-white/10 bg-[#0a0b0c] last:mb-0"
           >
             {codeLanguage && (
-              <div className="border-b border-white/10 px-3 py-1.5 text-[10px] font-semibold uppercase tracking-wider text-cyan-200/60">
+              <div className="border-b border-white/10 px-3 py-1.5 text-[10px] font-semibold uppercase tracking-wider text-stone-400">
                 {codeLanguage}
               </div>
             )}
-            <pre className="max-w-full overflow-x-auto p-3 text-[12px] leading-6 text-cyan-50 sm:p-4 sm:text-[13px]">
+            <pre className="max-w-full overflow-x-auto p-3 text-[12px] leading-6 text-stone-50 sm:p-4 sm:text-[13px]">
               <code>{code.join('\n')}</code>
             </pre>
           </div>
@@ -193,7 +200,7 @@ function FormattedMessage({ text }: { text: string }) {
       blocks.push(
         <Tag
           key={`h-${blocks.length}`}
-          className="mb-2 mt-4 text-base font-bold text-cyan-50 first:mt-0 sm:text-lg"
+          className="mb-2 mt-4 text-base font-bold text-stone-50 first:mt-0 sm:text-lg"
         >
           {renderInline(heading[2])}
         </Tag>
@@ -212,8 +219,8 @@ function FormattedMessage({ text }: { text: string }) {
 
   if (inCode) {
     blocks.push(
-      <div key={`code-${blocks.length}`} className="mb-3 overflow-hidden rounded-xl bg-[#030b10]">
-        <pre className="max-w-full overflow-x-auto p-3 text-[12px] leading-6 text-cyan-50 sm:p-4 sm:text-[13px]">
+      <div key={`code-${blocks.length}`} className="mb-3 overflow-hidden rounded-xl bg-[#0a0b0c]">
+        <pre className="max-w-full overflow-x-auto p-3 text-[12px] leading-6 text-stone-50 sm:p-4 sm:text-[13px]">
           <code>{code.join('\n')}</code>
         </pre>
       </div>
@@ -222,11 +229,53 @@ function FormattedMessage({ text }: { text: string }) {
   flushParagraph();
   flushList();
   return (
-    <div className="min-w-0 text-sm leading-7 text-cyan-100 [overflow-wrap:anywhere] sm:text-[15px]">
+    <div className="min-w-0 text-sm leading-7 text-stone-200 [overflow-wrap:anywhere] sm:text-[15px]">
       {blocks}
     </div>
   );
 }
+
+const SHOW_EVERY_MS = 80;
+
+/** One message. Kept as it is while another one is being written, however long the chat is. */
+const MessageRow = memo(function MessageRow({ message, onOpenReport }: { message: Message; onOpenReport: (report: Report) => void }) {
+  if (message.role === 'user') {
+    return (
+      <div className="jv-in flex justify-end">
+        <p className="min-w-0 max-w-[88%] whitespace-pre-wrap rounded bg-brand px-4 py-2.5 text-sm leading-relaxed text-white [overflow-wrap:anywhere] sm:max-w-[78%] sm:text-base">
+          {message.text}
+        </p>
+      </div>
+    );
+  }
+  const { report, link } = message;
+  return (
+    <div className="jv-in min-w-0 rounded bg-[#1b1a1a]/90 px-4 py-3 sm:max-w-[88%] sm:px-5 sm:py-4">
+      {message.text && <FormattedMessage text={message.text} />}
+      {link && (
+        <a
+          href={link}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="mt-3 flex w-fit max-w-full items-center gap-2 rounded bg-white/10 px-3 py-2 text-sm transition hover:bg-white/15"
+        >
+          <ExternalLink size={16} className="shrink-0" />
+          <span className="truncate">{new URL(link).hostname} kholo</span>
+        </a>
+      )}
+      {report && (
+        <button
+          type="button"
+          onClick={() => onOpenReport(report)}
+          className="mt-3 flex max-w-full items-center gap-2 rounded bg-white/10 px-3 py-2 text-left text-sm transition hover:bg-white/15"
+        >
+          <FileText size={16} className="shrink-0" />
+          <span className="truncate">{report.title}</span>
+        </button>
+      )}
+    </div>
+  );
+});
 
 // ============================================================
 // 5. DASHBOARD COMPONENT
@@ -248,17 +297,16 @@ export default function Dashboard() {
   useEffect(() => {
     const controller = new AbortController();
 
-    axios
-      .get<{ data?: string }>('/api/greet', { signal: controller.signal })
-      .then((response) => {
+    getJson<{ data?: string }>('/api/greet', controller.signal)
+      .then(({ data }) => {
         setGreeting(getGreeting());
-        setUserName(response.data.data ?? '');
+        setUserName(data ?? '');
       })
       .catch((error) => {
-        if (axios.isCancel(error)) return;
+        if (controller.signal.aborted) return;
         setGreeting(getGreeting());
         // Token missing, expired or user deleted: go back to login
-        if (axios.isAxiosError(error) && [401, 404].includes(error.response?.status ?? 0)) {
+        if (error instanceof HttpError && [401, 404].includes(error.status)) {
           window.location.replace('/auth/login');
           return;
         }
@@ -275,14 +323,34 @@ export default function Dashboard() {
   const [isTyping, setIsTyping] = useState(false);
   const [status, setStatus] = useState('Thinking');
 
-  // HUD: reactor state, side panels and the report popup
+  // Voice state and the report popup
   const [phase, setPhase] = useState<WidgetPhase>('off');
-  const [schedules, setSchedules] = useState<ScheduleItem[]>([]);
-  const [log, setLog] = useState<LogEntry[]>([]);
   const [openReport, setOpenReport] = useState<Report | null>(null);
-  const addLog = useCallback((text: string) => {
-    const time = new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', hour12: false });
-    setLog((previous) => [{ id: crypto.randomUUID(), time, text }, ...previous].slice(0, 14));
+
+  // Camera drawer: drawing in the air with the hands
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const runDrawerCommand = useCallback(async (command: DrawerCommand): Promise<string> => {
+    const nothing = 'Board abhi khaali hai, Sir.';
+    switch (command.type) {
+      case 'open':
+        setDrawerOpen(true);
+        return 'Camera drawer khol diya, Sir. Index finger se draw kijiye, ya dono haath paas laakar kholiye.';
+      case 'close':
+        setDrawerOpen(false);
+        return 'Camera drawer band kar diya, Sir.';
+      case 'undo':
+        return board.undo() ? 'Pichla step hata diya.' : 'Undo karne ke liye kuch nahi hai, Sir.';
+      case 'clear':
+        return board.clear() ? 'Board saaf kar diya, Sir.' : nothing;
+      case 'save':
+        return (await saveDrawing()) ? 'Drawing download kar di, Sir.' : nothing;
+      case 'bigger':
+        return board.resizeLast(1.4) ? 'Bada kar diya.' : nothing;
+      case 'smaller':
+        return board.resizeLast(1 / 1.4) ? 'Chhota kar diya.' : nothing;
+      case 'add':
+        return board.add(command.solid) ? `${command.solid} bana diya, Sir.` : 'Board bhar gaya hai, Sir. Pehle kuch hataiye.';
+    }
   }, []);
 
   //file upload
@@ -324,10 +392,8 @@ export default function Dashboard() {
 
   useEffect(() => {
     if (messages.length === 0) return;
-    bottomRef.current?.scrollIntoView({
-      behavior: 'smooth',
-      block: 'end',
-    });
+    // A smooth scroll for each piece of a reply would never come to rest
+    bottomRef.current?.scrollIntoView({ behavior: isTyping ? 'auto' : 'smooth', block: 'end' });
   }, [messages, isTyping]);
 
   // ==========================================================
@@ -351,6 +417,20 @@ export default function Dashboard() {
         return null;
       }
 
+      // Runs on this page, without the server
+      const drawerCommand = attachment ? null : parseDrawerCommand(normalizeCommand(messageText), board.isOpen);
+      if (drawerCommand) {
+        const answer = await runDrawerCommand(drawerCommand);
+        setInput('');
+        setMessages((previous) => [
+          ...previous,
+          { id: crypto.randomUUID(), role: 'user', text: messageText },
+          { id: crypto.randomUUID(), role: 'assistant', text: answer },
+        ]);
+        onVoiceText?.(answer);
+        return answer;
+      }
+
       isTypingRef.current = true;
       const chatId = chatIdRef.current;
       const controller = new AbortController();
@@ -360,6 +440,7 @@ export default function Dashboard() {
       let reply = '';
       let report: Report | undefined;
       let link: string | undefined;
+      let showTimer: ReturnType<typeof setTimeout> | undefined;
 
       // Adds the reply bubble on the first piece, then keeps updating it
       const showReply = (replyText: string) =>
@@ -395,11 +476,7 @@ export default function Dashboard() {
           formData.append('file', attachment);
           setStatus('Uploading document');
 
-          const uploadResponse = await axios.post('/api/rag/upload', formData, {
-            signal: controller.signal,
-          });
-
-          documentId = uploadResponse.data.documentId;
+          ({ documentId } = await postJson<{ documentId?: string }>('/api/rag/upload', formData, controller.signal));
         }
 
         await askJarvis({
@@ -411,7 +488,6 @@ export default function Dashboard() {
           onStatus: (value) => {
             if (chatId !== chatIdRef.current) return;
             setStatus(value);
-            addLog(value);
           },
           onReport: (value) => {
             if (chatId !== chatIdRef.current) return;
@@ -427,13 +503,18 @@ export default function Dashboard() {
           onText: (piece) => {
             if (chatId !== chatIdRef.current) return;
             reply += piece;
-            showReply(reply);
+            // Many pieces arrive per second; the screen needs only some of them
+            showTimer ??= setTimeout(() => {
+              showTimer = undefined;
+              if (chatId === chatIdRef.current) showReply(reply);
+            }, SHOW_EVERY_MS);
             onVoiceText?.(piece);
           },
         });
 
         if (chatId !== chatIdRef.current) return null;
-        addLog('Jawab taiyaar');
+        clearTimeout(showTimer);
+        showReply(reply);
         historyRef.current = [
           ...historyRef.current,
           { role: 'user' as const, text: question },
@@ -447,13 +528,10 @@ export default function Dashboard() {
         if (chatId !== chatIdRef.current) return null;
         console.error('JARVIS API error:', error);
 
-        const errorMessage = axios.isAxiosError(error)
-          ? error.response?.data?.message || error.message
-          : error instanceof Error
-            ? error.message
-            : 'Something went wrong.';
+        const errorMessage = error instanceof Error ? error.message : 'Something went wrong.';
 
         // Keep the part that already arrived
+        clearTimeout(showTimer);
         showReply(
           `${reply ? `${reply}\n\n` : ''}Sorry, I couldn't process your request.\n\nError: ${errorMessage}`
         );
@@ -466,7 +544,7 @@ export default function Dashboard() {
         }
       }
     },
-    [addLog]
+    [runDrawerCommand]
   );
 
   // Voice commands use the same chat, without the attached file.
@@ -484,9 +562,12 @@ export default function Dashboard() {
     else camera.end();
   }, []);
   useEffect(() => () => camera.end(), []);
+  useEffect(() => reportPage(), []);
 
   // Jarvis speaks first when the user stays quiet. It becomes part of the chat, so an answer makes sense.
-  const onQuiet = useCallback((count: number, signal: AbortSignal) => checkIn(count, historyRef.current, signal), []);
+  const onQuiet = useCallback((count: number, signal: AbortSignal) =>
+    // Someone who draws is quiet but busy; the drawer has comments of its own
+    board.isOpen ? Promise.resolve(null) : checkIn(count, historyRef.current, signal), []);
   const onCheckin = useCallback((text: string) => {
     setMessages((previous) => [...previous, { id: crypto.randomUUID(), role: 'assistant', text }]);
     historyRef.current = [...historyRef.current, { role: 'assistant' as const, text }].slice(-12);
@@ -495,6 +576,14 @@ export default function Dashboard() {
   // Reminders and scheduled tasks (see Scheduler)
   const voiceRef = useRef<VoiceHandle>(null);
   const announce = useCallback((text: string) => voiceRef.current?.announce(text) ?? false, []);
+
+  const onDrawingComment = useCallback(
+    (text: string) => {
+      onCheckin(text);
+      announce(text);
+    },
+    [announce, onCheckin]
+  );
 
   // A task that is due waits here until the running request is finished
   const [dueCommands, setDueCommands] = useState<string[]>([]);
@@ -564,7 +653,7 @@ export default function Dashboard() {
 
   const handleLogout = async () => {
     try {
-      await axios.post(`/api/auth/logout`);
+      await postJson('/api/auth/logout');
       // Full navigation so the proxy sees the cleared cookie (a cached
       // client-side route could otherwise bounce back to the dashboard).
       window.location.replace(`/auth/login`);
@@ -579,147 +668,134 @@ export default function Dashboard() {
   // ==========================================================
 
   return (
-    <div className={`${display.variable} hud relative flex h-dvh min-h-0 flex-col overflow-hidden text-cyan-50`}>
-      {/* HEADER */}
-      <header className="relative z-20 flex shrink-0 items-center justify-between gap-3 border-b border-cyan-400/20 px-3 py-2 sm:px-5">
-        <div className="flex min-w-0 items-center gap-2.5">
-          <HudCore phase={phase} className="w-9 shrink-0" />
-          <div className="min-w-0">
-            <p className="font-[family-name:var(--font-display)] text-base font-bold leading-tight tracking-[0.18em]">JARVIS</p>
-            <p role="status" className="truncate font-mono text-[11px] text-cyan-300">
-              {isTyping ? status : PHASE_LABEL[phase]}
-            </p>
-          </div>
-        </div>
+    <div className="hud relative flex h-dvh min-h-0 flex-col overflow-hidden text-stone-50 lg:flex-row">
+      {/* MENU */}
+      <aside className="side z-30 flex shrink-0 items-center justify-between gap-2 px-3 py-2 lg:my-3 lg:ml-3 lg:w-56 lg:flex-col lg:items-stretch lg:justify-start lg:gap-4 lg:p-4">
+        <p className="text-base tracking-wide lg:text-lg">JARVIS</p>
 
-        <div className="flex shrink-0 items-center gap-1.5 sm:gap-2.5">
-          <button type="button" onClick={startNewChat} aria-label="New chat" title="New chat" className="hud-icon-button">
-            <Plus size={18} />
-          </button>
-          {!desktopApp && <InstallApp className="hud-icon-button" />}
+        <button
+          type="button"
+          onClick={startNewChat}
+          aria-label="New chat"
+          title="New chat"
+          className="ml-auto flex h-10 w-10 items-center justify-center gap-2 rounded bg-brand text-sm font-semibold text-white transition hover:bg-brand-hi lg:ml-0 lg:h-9 lg:w-full"
+        >
+          <Plus size={17} /> <span className="nav-label">New chat</span>
+        </button>
+
+        <nav aria-label="Jarvis" className="flex items-center gap-0.5 lg:flex-col lg:items-stretch lg:gap-1">
           <CameraButton />
+          <button
+            type="button"
+            onClick={() => setDrawerOpen(!drawerOpen)}
+            aria-pressed={drawerOpen}
+            aria-label="Camera drawer"
+            title="Camera drawer: haathon se hawa mein draw karo"
+            className="nav-item"
+          >
+            <PencilRuler size={18} /> <span className="nav-label">Camera drawer</span>
+          </button>
+          <Scheduler onAnnounce={announce} onCommand={queueCommand} />
           <ExtensionPrompt onDesktopApp={setDesktopApp} />
-          <Scheduler onItemsChange={setSchedules} onAnnounce={announce} onCommand={queueCommand} />
+          {/* A Windows program: of no use on a phone, where the space is needed */}
+          {!desktopApp && <div className="hidden sm:block"><InstallApp className="nav-item" menuLabel="Windows app" /></div>}
+        </nav>
 
-          <details className="group relative">
-            <summary
-              aria-label="Account"
-              className="hud-icon-button cursor-pointer list-none font-mono text-sm font-bold [&::-webkit-details-marker]:hidden"
+        <details className="relative lg:mt-auto lg:border-t lg:border-white/10 lg:pt-3">
+          <summary aria-label="Account" className="nav-item list-none [&::-webkit-details-marker]:hidden lg:h-11!">
+            <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded bg-white/10 text-sm font-semibold">
+              {userName.charAt(0).toUpperCase() || <UserRound size={16} />}
+            </span>
+            <span className="nav-label min-w-0 truncate">{userName}</span>
+          </summary>
+          <div className="hud-frame absolute right-0 z-50 mt-2 w-52 p-3 lg:bottom-full lg:left-0 lg:right-auto lg:mb-1 lg:mt-0 lg:w-full">
+            <p className="truncate text-sm font-semibold">{userName}</p>
+            <p className="text-xs text-stone-400">{PLAN}</p>
+            <button
+              type="button"
+              onClick={handleLogout}
+              className="mt-3 flex w-full items-center gap-2 rounded bg-white/5 px-3 py-2 text-sm transition hover:bg-white/10 hover:text-red-300"
             >
-              {userName.charAt(0).toUpperCase() || <UserRound size={17} />}
-            </summary>
-            <div className="hud-frame absolute right-0 z-50 mt-2 w-56 p-3">
-              <p className="truncate text-sm font-semibold">{userName}</p>
-              <p className="text-xs text-cyan-200/60">{PLAN}</p>
-              <button
-                type="button"
-                onClick={handleLogout}
-                className="mt-3 flex w-full items-center gap-2 border border-cyan-400/20 px-3 py-2 text-sm transition hover:border-red-400/50 hover:text-red-300"
-              >
-                <LogOut size={15} /> Log out
-              </button>
-            </div>
-          </details>
-        </div>
-      </header>
+              <LogOut size={15} /> Log out
+            </button>
+          </div>
+        </details>
+      </aside>
 
-      <div className="relative z-10 h-0.5 shrink-0 overflow-hidden">{isTyping && <div className="hud-scan" />}</div>
-
-      <div className="relative z-10 flex min-h-0 flex-1">
-        <aside className="hidden w-64 shrink-0 flex-col gap-3 overflow-y-auto p-4 pr-0 xl:flex">
-          <LeftPanels />
+      <div className="relative flex min-h-0 min-w-0 flex-1 flex-col xl:flex-row-reverse">
+        {/* WIDGETS: a row on small screens, only before the chat begins; a column on large ones */}
+        <aside
+          aria-label="Widgets"
+          className={`shrink-0 gap-2 overflow-y-auto p-3 pb-0 xl:w-60 xl:flex-col xl:p-3 ${
+            drawerOpen ? 'hidden' : isEmpty ? 'grid grid-cols-2 sm:grid-cols-4 xl:flex' : 'hidden xl:flex'
+          }`}
+        >
+          <Widgets />
         </aside>
 
-        <main className="relative flex min-w-0 flex-1 flex-col">
-          <CameraPreview />
-          {/* The reactor stays behind the conversation */}
-          {!isEmpty && (
-            <div className="pointer-events-none absolute inset-0 flex items-center justify-center overflow-hidden opacity-15">
-              <HudCore phase={phase} className="w-[min(70vh,90%)]" />
-            </div>
-          )}
+        <main className="relative flex min-h-0 min-w-0 flex-1 flex-col">
+          <div className="relative h-0.5 shrink-0 overflow-hidden">{isTyping && <div className="hud-scan" />}</div>
+          <p role="status" className="flex shrink-0 items-center gap-2 px-4 py-2 text-sm text-stone-300 sm:px-6 lg:py-3">
+            <span aria-hidden="true" className={`h-2 w-2 rounded-full ${isTyping || phase !== 'off' ? 'bg-orange-500' : 'bg-emerald-500'}`} />
+            <span className="truncate">{isTyping ? status : PHASE_LABEL[phase]}</span>
+          </p>
+          {!drawerOpen && <CameraPreview />}
 
-          <div className="relative min-h-0 flex-1 overflow-y-auto overscroll-contain">
-            <div className="mx-auto flex min-h-full w-full max-w-3xl flex-col px-3 py-4 sm:px-6 sm:py-6">
-              {isEmpty ? (
-                <div className="flex flex-1 flex-col items-center justify-center gap-5 sm:gap-7">
-                  <HudCore phase={phase} className="w-[min(38dvh,72vw)] [@media(max-height:480px)]:hidden" />
+          <div className="relative flex min-h-0 flex-1 flex-col">
+            <div className="relative min-h-0 flex-1 overflow-y-auto overscroll-contain">
+              <div className="mx-auto flex min-h-full w-full max-w-3xl flex-col px-3 pb-4 sm:px-6">
+                {isEmpty ? (
+                  !drawerOpen && (
+                    <div className="flex flex-1 flex-col items-center justify-center gap-4 sm:gap-6">
+                      <Globe phase={isTyping ? 'processing' : phase} className="w-[min(28dvh,60vw)] sm:w-[min(46dvh,60vw)] [@media(max-height:520px)]:hidden" />
 
-                  <div className="jv-in text-center">
-                    <h1 className="break-words font-[family-name:var(--font-display)] text-2xl font-bold sm:text-4xl">
-                      {greeting}
-                      {userName ? ', ' : ''}
-                      <span className="text-cyan-300">{userName}</span>
-                    </h1>
-                    <p className="mt-2 text-sm text-cyan-200/60">Mic dabaiye aur boliye, ya neeche likhiye.</p>
-                  </div>
-
-                  <div className="grid w-full grid-cols-1 gap-2 min-[420px]:grid-cols-2 lg:grid-cols-4 xl:grid-cols-2 2xl:grid-cols-4">
-                    {SUGGESTIONS.map((suggestion, index) => (
-                      <button
-                        key={suggestion.title}
-                        type="button"
-                        onClick={() => {
-                          showWidget();
-                          void sendMessage(suggestion.prompt);
-                        }}
-                        style={{ animationDelay: `${150 + index * 70}ms` }}
-                        className="jv-in border border-cyan-400/20 border-l-2 border-l-cyan-400 bg-cyan-400/5 p-3 text-left transition hover:bg-cyan-400/15"
-                      >
-                        <span className="block text-sm font-semibold">{suggestion.title}</span>
-                        <span className="mt-0.5 line-clamp-2 block text-xs text-cyan-200/60">{suggestion.prompt}</span>
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              ) : (
-                <div className="space-y-5">
-                  {messages.map((message) =>
-                    message.role === 'user' ? (
-                      <div key={message.id} className="jv-in flex justify-end">
-                        <p className="min-w-0 max-w-[88%] whitespace-pre-wrap bg-cyan-700 px-4 py-2.5 text-sm leading-relaxed text-white [overflow-wrap:anywhere] sm:max-w-[78%] sm:text-base">
-                          {message.text}
-                        </p>
+                      <div className="text-center">
+                        <h1 className="break-words text-2xl sm:text-3xl">
+                          {greeting}
+                          {userName ? `, ${userName}` : ''}
+                        </h1>
+                        <p className="mt-2 text-sm text-stone-400">Mic dabaiye aur boliye, ya neeche likhiye.</p>
                       </div>
-                    ) : (
-                      <div key={message.id} className="jv-in min-w-0 border-l-2 border-cyan-400 bg-[#04131a]/90 px-4 py-3 sm:max-w-[88%] sm:px-5 sm:py-4">
-                        {message.text && <FormattedMessage text={message.text} />}
-                        {message.link && (
-                          <a
-                            href={message.link}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="mt-3 flex w-fit max-w-full items-center gap-2 border border-cyan-400/40 px-3 py-2 text-sm text-cyan-300 transition hover:bg-cyan-400/15"
-                          >
-                            <ExternalLink size={16} className="shrink-0" />
-                            <span className="truncate">{new URL(message.link).hostname} kholo</span>
-                          </a>
-                        )}
-                        {message.report && (
+
+                      <div className="flex w-full flex-wrap justify-center gap-2">
+                        {SUGGESTIONS.map((suggestion) => (
                           <button
+                            key={suggestion.title}
                             type="button"
-                            onClick={() => setOpenReport(message.report ?? null)}
-                            className="mt-3 flex max-w-full items-center gap-2 border border-cyan-400/40 px-3 py-2 text-left text-sm text-cyan-300 transition hover:bg-cyan-400/15"
+                            title={suggestion.prompt}
+                            onClick={() => {
+                              showWidget();
+                              void sendMessage(suggestion.prompt);
+                            }}
+                            className="min-h-10 rounded bg-white/7 px-4 text-sm transition hover:bg-white/15"
                           >
-                            <FileText size={16} className="shrink-0" />
-                            <span className="truncate">{message.report.title}</span>
+                            {suggestion.title}
                           </button>
-                        )}
+                        ))}
                       </div>
-                    )
-                  )}
-
-                  {isTyping && (
-                    <div className="jv-in flex items-center gap-3">
-                      <HudCore phase="processing" className="w-12 shrink-0" />
-                      <span className="hud-callout">{status}</span>
                     </div>
-                  )}
-                </div>
-              )}
+                  )
+                ) : (
+                  <div className="space-y-4">
+                    {messages.map((message) => (
+                      <MessageRow key={message.id} message={message} onOpenReport={setOpenReport} />
+                    ))}
+                    {isTyping && <p className="jv-in hud-callout">{status}</p>}
+                  </div>
+                )}
 
-              <div ref={bottomRef} />
+                <div ref={bottomRef} />
+              </div>
             </div>
+
+            {drawerOpen && (
+              <CameraDrawer
+                busy={isTyping || phase === 'speaking'}
+                caption={isTyping ? status : lastReply}
+                onClose={() => setDrawerOpen(false)}
+                onComment={onDrawingComment}
+              />
+            )}
           </div>
 
           {/* INPUT */}
@@ -727,7 +803,7 @@ export default function Dashboard() {
             onSubmit={handleSubmit}
             className="relative mx-auto w-full max-w-3xl shrink-0 px-3 pt-2 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-6 sm:pb-4"
           >
-            <div className="flex w-full min-w-0 items-end gap-1.5 border border-cyan-400/30 bg-[#04131a] p-2 transition focus-within:border-cyan-400 sm:gap-2">
+            <div className="flex w-full min-w-0 items-end gap-1 rounded border border-white/10 bg-[#1b1a1a] p-2 transition focus-within:border-white/30 sm:gap-1.5">
               <FileUpload file={selectedFile} onFileChange={setSelectedFile} />
               <textarea
                 value={input}
@@ -736,13 +812,13 @@ export default function Dashboard() {
                 rows={1}
                 placeholder="Ask Jarvis anything..."
                 aria-label="Message Jarvis"
-                className="field-sizing-content max-h-40 min-h-6 min-w-0 flex-1 resize-none bg-transparent py-2 text-base outline-none placeholder:text-cyan-200/50"
+                className="field-sizing-content max-h-40 min-h-6 min-w-0 flex-1 resize-none bg-transparent py-2 text-base outline-none placeholder:truncate placeholder:text-stone-400"
               />
               <button
                 type="submit"
                 disabled={!canSend}
                 aria-label="Send message"
-                className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-cyan-400 text-[#02141b] transition hover:bg-cyan-300 disabled:cursor-not-allowed disabled:bg-cyan-400/15 disabled:text-cyan-200/50"
+                className="flex h-10 w-10 shrink-0 items-center justify-center rounded bg-white/15 text-white transition hover:bg-white/25 disabled:cursor-not-allowed disabled:bg-white/5 disabled:text-stone-500"
               >
                 <ArrowUp size={18} />
               </button>
@@ -758,13 +834,9 @@ export default function Dashboard() {
                 onSendMessage={sendVoiceMessage}
               />
             </div>
-            <p className="mt-1.5 text-center text-[11px] text-cyan-200/60">Jarvis can make mistakes. Check important info.</p>
+            <p className="mt-1.5 text-center text-[11px] text-stone-400">Jarvis can make mistakes. Check important info.</p>
           </form>
         </main>
-
-        <aside className="hidden w-72 shrink-0 flex-col gap-3 overflow-hidden p-4 pl-0 xl:flex">
-          <RightPanels schedules={schedules} log={log} />
-        </aside>
       </div>
 
       {openReport && <ReportDialog report={openReport} onClose={() => setOpenReport(null)} />}

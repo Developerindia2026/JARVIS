@@ -1,4 +1,5 @@
 /** Browser side: gets the picture that belongs to a message. */
+import { currentDrawing } from '@/lib/drawer/client';
 import { agentScreen } from '@/lib/device/client';
 import { camera, readFrame } from './camera';
 import { mayPointAtSomething, readLook, type Look } from './intent';
@@ -10,6 +11,8 @@ export type Vision = {
   /** JPEG, base64 */
   image?: string;
   problem?: LookProblem;
+  /** The image is the drawing of the camera drawer; this is what is on it */
+  drawing?: string;
 };
 
 const SCREEN_WIDTH = 1600;
@@ -37,6 +40,9 @@ export async function lookFor(message: string): Promise<Vision> {
     const image = (await agentScreen()) ?? (await sharedScreen());
     return image ? { look, image } : { look, problem: 'screen-unavailable' };
   }
+  // While the camera drawer is open, "ye kya hai" is about the drawing
+  const drawing = await currentDrawing();
+  if (drawing) return { image: drawing.image, drawing: drawing.description };
   if (look === 'camera') {
     const image = await camera.takePicture();
     return image ? { look, image } : { look, problem: camera.state() === 'blocked' ? 'camera-blocked' : 'camera-missing' };
