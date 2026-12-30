@@ -8,10 +8,14 @@ import { toSpeakable } from './hinglish';
 type Audio = { samples: Float32Array; sampleRate: number };
 type Engine = { generateAsync: (request: { text: string; sid: number; speed: number; enableExternalBuffer: boolean }) => Promise<Audio> };
 
-/** Below 1 = deeper. The speed is raised by the same factor, so the pace stays natural. */
-const PITCH = 0.94;
-/** Short echoes (delay in seconds, volume) that place the voice "in the room". */
-const ECHOES = [[0.013, 0.16], [0.029, 0.11], [0.047, 0.07], [0.071, 0.04]] as const;
+/** Above 1 = brighter and younger, below 1 = deeper. Does not change the pace. */
+const PITCH = 1.05;
+/** 1 = the natural pace of the voice. A little faster keeps the listener awake and is still clear. */
+const PACE = 1.15;
+/** Silence kept around a piece. The voice adds more, which sounds like hesitating between pieces. */
+const LEAD_S = 0.03;
+const TAIL_S = 0.12;
+const SILENCE = 0.01;
 const CACHE_SIZE = 80;
 
 const shared = globalThis as typeof globalThis & {
@@ -29,9 +33,9 @@ async function load(): Promise<Engine> {
         model: path.join(folder, `hi_IN-${voice}-medium.onnx`),
         tokens: path.join(folder, 'tokens.txt'),
         dataDir: path.join(folder, 'espeak-ng-data'),
-        // Less random variation than the default: calmer and clearer
-        noiseScale: 0.5,
-        noiseScaleW: 0.6,
+        // Variation in melody and rhythm: less than this sounds flat and bored
+        noiseScale: 0.667,
+        noiseScaleW: 0.8,
         lengthScale: 1,
       },
       numThreads: 2,
@@ -51,12 +55,9 @@ export function loadVoice(): Promise<Engine> {
 
 function toWav({ samples, sampleRate }: Audio): Buffer {
   const rate = Math.round(sampleRate * PITCH);
-  const mixed = new Float32Array(samples.length + Math.round(rate * 0.12));
-  mixed.set(samples);
-  for (const [delay, volume] of ECHOES) {
-    const offset = Math.round(delay * rate);
-    for (let i = 0; i < samples.length; i += 1) mixed[i + offset] += samples[i] * volume;
-  }
+  const isSound = (value: number) => Math.abs(value) > SILENCE;
+  const first = Math.max(0, samples.findIndex(isSound) - Math.round(rate * LEAD_S));
+  const mixed = samples.subarray(first, samples.findLastIndex(isSound) + 1 + Math.round(rate * TAIL_S));
   const peak = mixed.reduce((max, value) => Math.max(max, Math.abs(value)), 0.01);
 
   const wav = Buffer.alloc(44 + mixed.length * 2);
@@ -85,7 +86,7 @@ export async function speakToWav(text: string): Promise<Buffer> {
   const engine = await loadVoice();
   // One at a time, in order: the first sentence of a reply must be ready first
   const job = state.queue.then(() =>
-    engine.generateAsync({ text: spoken, sid: 0, speed: 1 / PITCH, enableExternalBuffer: false })
+    engine.generateAsync({ text: spoken, sid: 0, speed: PACE / PITCH, enableExternalBuffer: false })
   );
   state.queue = job.catch(() => {});
   const wav = toWav(await job);

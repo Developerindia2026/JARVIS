@@ -1,10 +1,13 @@
 'use client';
 
-import { useCallback, useEffect, useImperativeHandle, useRef, useState, type Ref } from 'react';
-import { Mic, PictureInPicture2, Square } from 'lucide-react';
+import { useCallback, useEffect, useEffectEvent, useImperativeHandle, useRef, useState, type Ref } from 'react';
+import { Ear, EarOff, Mic, PictureInPicture2, Square } from 'lucide-react';
+import { QUIET_MS } from '@/lib/checkin';
 import { createSentenceSplitter } from '@/lib/speech';
 import { VoicePlayer } from '@/lib/voicePlayer';
+import { speechRecognition, type SpeechRecognitionLike } from '@/lib/wake/recognition';
 import JarvisWidget, { useJarvisWidget, type WidgetPhase } from './JarvisWidget';
+import { useWake } from './useWake';
 
 export type VoiceHandle = {
   /** Speaks a reminder, also while the microphone is off. False: the browser blocks sound. */
@@ -22,45 +25,21 @@ type VoiceProps = {
   /** The latest reply, for the widget while the microphone is off */
   lastReply: string;
   onPhaseChange: (phase: WidgetPhase) => void;
+  /** Voice mode was turned on or off */
+  onActiveChange: (active: boolean) => void;
+  /** The user has been quiet; `count` check-ins were not answered. Resolves to what Jarvis says, or null. */
+  onQuiet: (count: number, signal: AbortSignal) => Promise<string | null>;
+  /** Jarvis said this without being asked */
+  onCheckin: (text: string) => void;
   /** Calls onText with each piece of the reply; resolves when the reply is complete. */
   onSendMessage: (text: string, onText: (text: string) => void) => Promise<string | null>;
-};
-
-type SpeechRecognitionAlternativeLike = { transcript: string };
-type SpeechRecognitionResultLike = {
-  isFinal: boolean;
-  0: SpeechRecognitionAlternativeLike;
-};
-type SpeechRecognitionEventLike = {
-  resultIndex: number;
-  results: ArrayLike<SpeechRecognitionResultLike>;
-};
-type SpeechRecognitionErrorLike = {
-  error: string;
-  message?: string;
-};
-type SpeechRecognitionLike = {
-  lang: string;
-  continuous: boolean;
-  interimResults: boolean;
-  onstart: (() => void) | null;
-  onresult: ((event: SpeechRecognitionEventLike) => void) | null;
-  onerror: ((event: SpeechRecognitionErrorLike) => void) | null;
-  onend: (() => void) | null;
-  start: () => void;
-  stop: () => void;
-  abort: () => void;
-};
-type SpeechWindow = Window & {
-  SpeechRecognition?: new () => SpeechRecognitionLike;
-  webkitSpeechRecognition?: new () => SpeechRecognitionLike;
 };
 
 const RESTART_DELAY_MS = 250;
 // Chrome has already waited for a pause before it marks a sentence as final
 const TRANSCRIPT_PAUSE_MS = 500;
 
-export default function JarvisVoice({ ref, busy, taskStatus, lastReply, onPhaseChange, onSendMessage }: VoiceProps) {
+export default function JarvisVoice({ ref, busy, taskStatus, lastReply, onPhaseChange, onActiveChange, onQuiet, onCheckin, onSendMessage }: VoiceProps) {
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
   const activeRef = useRef(false);
   const processingRef = useRef(false);
@@ -84,6 +63,8 @@ export default function JarvisVoice({ ref, busy, taskStatus, lastReply, onPhaseC
   const [isAnnouncing, setIsAnnouncing] = useState(false);
   const [heard, setHeard] = useState('');
   const [saying, setSaying] = useState('');
+  const [needsClick, setNeedsClick] = useState(false);
+  const [quietRound, setQuietRound] = useState(0);
   const widget = useJarvisWidget();
 
   const clearRestartTimer = useCallback(() => {
@@ -228,6 +209,8 @@ export default function JarvisVoice({ ref, busy, taskStatus, lastReply, onPhaseC
       clearTranscriptTimer();
       stopRecognition();
 
+      // A hosted server may have dropped the voice: load it while the AI model is still thinking
+      player.warmUp();
       const speaker = createSpeaker(sessionId);
       try {
         const answer = await onSendMessage(message, speaker.push);
@@ -243,7 +226,7 @@ export default function JarvisVoice({ ref, busy, taskStatus, lastReply, onPhaseC
         speaker.end();
       }
     },
-    [clearTranscriptTimer, createSpeaker, onSendMessage, stopRecognition]
+    [clearTranscriptTimer, createSpeaker, onSendMessage, player, stopRecognition]
   );
 
   const announce = useCallback(
@@ -312,11 +295,11 @@ export default function JarvisVoice({ ref, busy, taskStatus, lastReply, onPhaseC
     setError('');
   }, [clearRestartTimer, clearTranscriptTimer, stopSpeech]);
 
-  const startJarvis = useCallback(() => {
+  /** `command`: already said ("Hey Jarvis, YouTube kholo"), so it runs first and Jarvis listens after it. */
+  const startJarvis = useCallback((command = '') => {
     if (activeRef.current) return;
 
-    const speechWindow = window as SpeechWindow;
-    const Recognition = speechWindow.SpeechRecognition || speechWindow.webkitSpeechRecognition;
+    const Recognition = speechRecognition();
 
     if (!Recognition) {
       setError('SpeechRecognition supported nahi hai. Latest Google Chrome use karo.');
@@ -447,6 +430,8 @@ export default function JarvisVoice({ ref, busy, taskStatus, lastReply, onPhaseC
       recognitionStartingRef.current = false;
       recognitionRunningRef.current = false;
       setIsListening(false);
+      // Words that never became a sentence
+      if (!processingRef.current && !transcriptBufferRef.current) setHeard('');
 
       if (
         activeRef.current &&
@@ -461,8 +446,27 @@ export default function JarvisVoice({ ref, busy, taskStatus, lastReply, onPhaseC
       }
     };
 
-    startRecognition();
+    if (command) void handleTranscript(command, sessionId);
+    else startRecognition();
   }, [clearRestartTimer, clearTranscriptTimer, handleTranscript, player, startRecognition]);
+
+  const wake = useWake({
+    paused: isActive || isAnnouncing,
+    onWake: (command) => {
+      startJarvis(command);
+      player.chime();
+      // After a reload Chrome plays no sound until the first click
+      setNeedsClick(navigator.userActivation?.hasBeenActive === false);
+    },
+    onBlocked: () => setError('Microphone permission blocked hai. Chrome site settings mein microphone allow karo.'),
+  });
+  useEffect(() => {
+    if (!needsClick) return;
+    const clicked = () => setNeedsClick(false);
+    window.addEventListener('pointerdown', clicked, { once: true });
+    return () => window.removeEventListener('pointerdown', clicked);
+  }, [needsClick]);
+  const notice = error || (needsClick ? 'Jarvis sun raha hai. Uski awaaz ke liye page par ek baar click karo.' : '');
 
   useEffect(() => {
     return () => {
@@ -493,7 +497,9 @@ export default function JarvisVoice({ ref, busy, taskStatus, lastReply, onPhaseC
       ? 'Jarvis is thinking...'
       : isListening
         ? 'Listening...'
-        : 'Voice is off';
+        : wake.listening
+          ? 'Waiting for a double clap or Hey Jarvis'
+          : 'Voice is off';
 
   const phase: WidgetPhase = isSpeaking || isAnnouncing
     ? 'speaking'
@@ -503,9 +509,35 @@ export default function JarvisVoice({ ref, busy, taskStatus, lastReply, onPhaseC
         ? 'listening'
         : 'off';
   useEffect(() => onPhaseChange(phase), [onPhaseChange, phase]);
+  useEffect(() => onActiveChange(isActive), [isActive, onActiveChange]);
+
+  // Check-ins: any word, request or reminder ends the quiet time and cancels one that is being prepared
+  const unansweredRef = useRef(0);
+  useEffect(() => {
+    if (heard || busy || !isActive) unansweredRef.current = 0;
+  }, [heard, busy, isActive]);
+  const checkIn = useEffectEvent(async (signal: AbortSignal) => {
+    const text = await onQuiet(unansweredRef.current, signal);
+    if (signal.aborted) return;
+    unansweredRef.current += 1;
+    if (text && announce(text)) onCheckin(text);
+    // Nothing was said, so nothing else starts the next quiet time
+    else setQuietRound((round) => round + 1);
+  });
+  const isQuiet = phase === 'listening' && !heard;
+  useEffect(() => {
+    const wait = QUIET_MS[unansweredRef.current];
+    if (!isQuiet || wait === undefined) return;
+    const stopped = new AbortController();
+    const timer = setTimeout(() => void checkIn(stopped.signal), wait);
+    return () => {
+      clearTimeout(timer);
+      stopped.abort();
+    };
+  }, [isQuiet, quietRound]);
 
   const widgetText = {
-    off: lastReply || 'Mic button dabao aur boliye.',
+    off: lastReply || (wake.listening ? 'Do taali bajaiye ya "Hey Jarvis" boliye.' : 'Mic button dabao aur boliye.'),
     listening: heard || 'Boliye, Sir...',
     processing: [heard && `"${heard}"`, taskStatus].filter(Boolean).join(' · '),
     speaking: saying || 'Jawab de raha hoon...',
@@ -530,7 +562,7 @@ export default function JarvisVoice({ ref, busy, taskStatus, lastReply, onPhaseC
         text={widgetText}
         error={error}
         active={isActive}
-        onToggle={isActive ? stopJarvis : startJarvis}
+        onToggle={() => (isActive ? stopJarvis() : startJarvis())}
       />
 
       {!widget.target && (
@@ -544,6 +576,28 @@ export default function JarvisVoice({ ref, busy, taskStatus, lastReply, onPhaseC
           <PictureInPicture2 size={18} />
         </button>
       )}
+
+      <button
+        type="button"
+        onClick={() => {
+          setError('');
+          // The floating window can only open during a click, so it is ready before Jarvis wakes up
+          if (!wake.enabled) void widget.open();
+          wake.toggle();
+        }}
+        aria-pressed={wake.enabled}
+        aria-label="Wake with a double clap or Hey Jarvis"
+        title={
+          wake.enabled
+            ? 'Do taali ya "Hey Jarvis" se jagta hai. Band karne ke liye dabao'
+            : 'Do taali ya "Hey Jarvis" se jagana chalu karo (mic sunta rahega)'
+        }
+        className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full transition hover:bg-cyan-400/10 ${
+          wake.enabled ? 'text-cyan-300' : 'text-cyan-200/60'
+        }`}
+      >
+        {wake.enabled ? <Ear size={18} /> : <EarOff size={18} />}
+      </button>
 
       <button
         type="button"
@@ -561,12 +615,12 @@ export default function JarvisVoice({ ref, busy, taskStatus, lastReply, onPhaseC
         {status}
       </span>
 
-      {error && (
+      {notice && (
         <span
           role="alert"
           className="absolute bottom-12 right-0 z-50 w-max max-w-xs rounded-lg bg-[#2a0d10] px-3 py-2 text-xs text-red-300 shadow"
         >
-          {error}
+          {notice}
         </span>
       )}
     </div>

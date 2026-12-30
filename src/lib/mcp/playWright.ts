@@ -1,9 +1,10 @@
 import { spawn } from 'node:child_process';
 import fs from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import { createMCPClient } from '@ai-sdk/mcp';
 import type { ToolSet } from 'ai';
-import { childEnv } from '@/lib/jarvis/computer';
+import { childEnv, stopNodeOnPort } from '@/lib/jarvis/computer';
 import { EXTENSION_ID } from './extension';
 
 /**
@@ -14,7 +15,8 @@ import { EXTENSION_ID } from './extension';
  *
  * Optional settings in .env:
  *   PLAYWRIGHT_MCP_URL=http://127.0.0.1:8931/mcp
- *   PLAYWRIGHT_MCP_EXTENSION_TOKEN=...   (shown by the extension; skips its "Allow" page)
+ *   PLAYWRIGHT_MCP_EXTENSION_TOKEN=...   (shown by the extension; skips its "Allow" page.
+ *                                         Usually pasted once in the popup instead, see saveBrowserToken)
  *   PLAYWRIGHT_MCP_PROFILE_DIR_NAME=Profile 1   (found automatically when empty)
  */
 const DEFAULT_MCP_URL = 'http://127.0.0.1:8931/mcp';
@@ -45,7 +47,39 @@ const shared = globalThis as typeof globalThis & {
   _jarvisConnection?: Connection | null;
   _jarvisBrowserUsedAt?: number;
   _jarvisChromeReady?: boolean;
+  /** Chrome did not accept the connection although a token was sent: probably a new token was made */
+  _jarvisTokenFailed?: boolean;
 };
+
+const TOKEN_FILE = path.join(os.homedir(), '.jarvis', 'browser-token');
+
+async function readToken(): Promise<string | null> {
+  const configured = process.env.PLAYWRIGHT_MCP_EXTENSION_TOKEN?.trim();
+  return configured || (await fs.readFile(TOKEN_FILE, 'utf8').catch(() => '')).trim() || null;
+}
+
+/** With the token of the extension Jarvis connects to Chrome without its "Allow" page. */
+export async function hasBrowserToken(): Promise<boolean> {
+  return !shared._jarvisTokenFailed && (await readToken()) !== null;
+}
+
+/** Keeps the token the user copied from the extension, and restarts the browser connection with it. */
+export async function saveBrowserToken(input: string): Promise<boolean> {
+  // The extension copies "PLAYWRIGHT_MCP_EXTENSION_TOKEN=..."
+  const token = input.trim().replace(/^PLAYWRIGHT_MCP_EXTENSION_TOKEN=/, '').trim();
+  if (!/^[\w-]{40,64}$/.test(token)) throw new Error('This is not the token of the Playwright Extension.');
+  await fs.mkdir(path.dirname(TOKEN_FILE), { recursive: true });
+  await fs.writeFile(TOKEN_FILE, token, { mode: 0o600 });
+  shared._jarvisTokenFailed = false;
+
+  // A server that is already running does not know the token
+  if (shared._jarvisConnection) forget(shared._jarvisConnection);
+  shared._jarvisBrowser = null;
+  const url = serverUrl();
+  if (await isRunning(url)) await stopNodeOnPort(Number(url.port || 80), 'playwright.mcp.*--extension');
+  void getBrowserTools().catch((error) => console.error('[browser] Could not restart:', error));
+  return true;
+}
 
 export class BrowserUnavailableError extends Error {
   name = 'BrowserUnavailableError';
@@ -109,10 +143,12 @@ export async function isExtensionInstalled(): Promise<boolean> {
 }
 
 async function startServer(url: URL): Promise<void> {
+  // The Windows app brings the server along; otherwise npx downloads it once
+  const bundled = process.env.JARVIS_PLAYWRIGHT_CLI;
   const npx = path.join(path.dirname(process.execPath), 'node_modules', 'npm', 'bin', 'npx-cli.js');
-  const token = process.env.PLAYWRIGHT_MCP_EXTENSION_TOKEN?.trim();
+  const token = await readToken();
   const args = [
-    /*turbopackIgnore: true*/ npx, '-y', MCP_PACKAGE, '--extension',
+    ...(bundled ? [bundled] : [/*turbopackIgnore: true*/ npx, '-y', MCP_PACKAGE]), '--extension',
     '--profile-dir-name', await findProfile(),
     '--host', '127.0.0.1', '--port', url.port || '80',
   ];
@@ -121,7 +157,11 @@ async function startServer(url: URL): Promise<void> {
     cwd: process.env.TEMP,
     windowsHide: true,
     stdio: 'ignore',
-    env: childEnv(token ? { PLAYWRIGHT_MCP_EXTENSION_TOKEN: token } : {}),
+    env: childEnv({
+      ...(token ? { PLAYWRIGHT_MCP_EXTENSION_TOKEN: token } : {}),
+      // There process.execPath is Jarvis.exe, which only then works like Node.js
+      ...(bundled ? { ELECTRON_RUN_AS_NODE: '1' } : {}),
+    }),
   });
   let failed = false;
   child.once('error', () => (failed = true));
@@ -181,8 +221,13 @@ async function connect(): Promise<Connection> {
           shared._jarvisBrowserUsedAt = Date.now();
           try {
             const result = (await execute(input, options)) as { isError?: boolean };
-            if (!result?.isError) shared._jarvisChromeReady = true;
+            if (!result?.isError) {
+              shared._jarvisChromeReady = true;
+              shared._jarvisTokenFailed = false;
+            }
             else if (/extension|browser has been closed/i.test(JSON.stringify(result)) && !/detached the debugger/.test(JSON.stringify(result))) {
+              // Never connected with this token: the page then asks for the token again
+              if (!shared._jarvisChromeReady && (await readToken())) shared._jarvisTokenFailed = true;
               shared._jarvisChromeReady = false;
             }
             return shorten(result);

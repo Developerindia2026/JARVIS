@@ -1,8 +1,9 @@
 import type { Metadata } from "next";
+import DesktopMark from "@/components/DesktopMark";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "AGENT-AI-SYSTEM",
+  title: "Jarvis",
 };
 
 interface RootProp {
@@ -12,7 +13,10 @@ interface RootProp {
 export default function RootLayout({ children }: RootProp) {
   return (
     <html lang="en">
-      <body>{children}</body>
+      <body>
+        <DesktopMark />
+        {children}
+      </body>
     </html>
   );
 }

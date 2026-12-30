@@ -10,6 +10,9 @@ import { announcement, fromIst, nextOccurrence, toIst } from '../src/lib/schedul
 import { parseNewsFeed } from '../src/lib/jarvis/news.ts';
 import { toSpeakable } from '../src/lib/voice/hinglish.ts';
 import { createSentenceSplitter } from '../src/lib/speech.ts';
+import { createClapDetector } from '../src/lib/wake/clap.ts';
+import { mayPointAtSomething, readLook } from '../src/lib/vision/intent.ts';
+import { readWakePhrase } from '../src/lib/wake/phrase.ts';
 
 const short = (text) => {
   const c = parseInstantCommand(text);
@@ -147,6 +150,78 @@ test('a long first sentence starts at its first pause', () => {
   const splitter = createSentenceSplitter();
   const spoken = splitter.push('JavaScript ek programming language hai, jo websites chalati hai. Ye browser mein, aur server par bhi chalti hai. ');
   assert.deepEqual(spoken, ['JavaScript ek programming language hai,', 'jo websites chalati hai.', 'Ye browser mein, aur server par bhi chalti hai.']);
+});
+
+test('speech: a long sentence without a pause starts early, and nothing is lost', () => {
+  const text = 'Aaj ka mausam kaafi accha hai aur shaam tak baarish ki koi sambhavna nahi hai isliye aap bahar jaane ka plan aaram se bana sakte hain. Theek hai Sir.';
+  const splitter = createSentenceSplitter();
+  const early = splitter.push(text.slice(0, 60));
+  assert.equal(early.length, 1, 'speaks before the sentence is complete');
+  assert.ok(early[0].length <= 45);
+  const all = [...early, ...splitter.push(text.slice(60)), ...splitter.flush()];
+  assert.equal(all.join(' '), text);
+
+  const linked = createSentenceSplitter();
+  const spoken = [...linked.push('Poori jaankari ke liye yahan dekhiye [Jarvis ki poori guide](https://a.b/c) aur batayiye.'), ...linked.flush()];
+  assert.equal(spoken.join(' '), 'Poori jaankari ke liye yahan dekhiye Jarvis ki poori guide aur batayiye.');
+});
+
+test('wake phrase', () => {
+  const cases = {
+    'hey jarvis': '', 'Hey, Jarvis!': '', 'हे जार्विस': '', 'है जार्विस': '', 'hello jarvis hello jarvis': '',
+    'Hey Jarvis YouTube kholo': 'YouTube kholo', 'suno na hey jarvis, time kya hai': 'time kya hai', 'हे जार्विस गाना चलाओ': 'गाना चलाओ',
+    jarvis: null, 'ye kaun hai jarvis': null, 'यह कौन है जार्विस': null, 'they jarvis': null, 'hey jarvision': null, 'hey siri': null,
+  };
+  for (const [said, expected] of Object.entries(cases)) assert.equal(readWakePhrase(said), expected, said);
+});
+
+test('when Jarvis should look', () => {
+  const cases = {
+    'check what is in my screen': 'screen', 'meri screen pe kya hai': 'screen', 'मेरी स्क्रीन पर क्या है': 'screen', 'screen dekho aur error batao': 'screen',
+    'what is this which i am showing to you': 'camera', 'what is this?': 'camera', 'jarvis ye kya hai': 'camera', 'ये क्या है': 'camera',
+    'mere haath mein kya hai': 'camera', 'can you see me': 'camera', 'camera me dekho kya hai': 'camera', 'main kaisa lag raha hoon': 'camera',
+    'full screen karo': null, 'screenshot lo': null, 'screen lock karo': null, 'camera kholo': null, 'desktop folder dekho': null,
+    'what is this error in my code about': null, 'youtube kholo': null, 'aaj ka mausam kya hai': null, 'ye gaana chalao': null,
+  };
+  for (const [said, expected] of Object.entries(cases)) assert.equal(readLook(said), expected, said);
+  assert.ok(mayPointAtSomething('iska price kitna hoga') && !mayPointAtSomething('aaj ka mausam kaisa hai'));
+});
+
+test('double clap', () => {
+  const rate = 48_000;
+  // The same "random" sound in every run
+  let seed = 7;
+  const random = () => ((seed = (seed * 16807) % 2147483647) / 2147483647) * 2 - 1;
+  /** sounds: [start in seconds, loudness, time to fade, tone in Hz (none: a clap)] */
+  const heard = (sounds, noise = 0.003) => {
+    const samples = Float32Array.from({ length: rate * 3 }, () => random() * noise);
+    for (const [start, volume, fade, tone] of sounds) {
+      for (let i = 0; i < rate * fade * 7; i += 1) {
+        const wave = tone ? Math.sin((2 * Math.PI * tone * i) / rate) : random();
+        samples[Math.round(start * rate) + i] += wave * volume * Math.exp(-i / (rate * fade));
+      }
+    }
+    const hear = createClapDetector(rate);
+    let times = 0;
+    for (let i = 0; i < samples.length; i += 480) if (hear(samples.subarray(i, i + 480))) times += 1;
+    return times;
+  };
+  assert.equal(heard([[1, 0.7, 0.012], [1.35, 0.6, 0.012]]), 1);
+  assert.equal(heard([[1, 0.15, 0.03], [1.5, 0.2, 0.03]]), 1, 'far away, in a room with echo');
+  assert.equal(heard([[1, 0.7, 0.012], [1.35, 0.6, 0.012]], 0.03), 1, 'with a fan');
+  // Loud claps with an echo: each one sounds different, and the echo must not cancel them
+  for (let i = 0; i < 40; i += 1) {
+    const clap = (at) => [[at, 0.75, 0.012], [at + 0.012, 0.12, 0.05]];
+    assert.equal(heard([...clap(1), ...clap(1.35)]), 1, `echo ${i}`);
+  }
+  assert.equal(heard([]), 0);
+  assert.equal(heard([[1, 0.7, 0.012]]), 0, 'one clap');
+  assert.equal(heard([[0.6, 0.7, 0.012], [1.9, 0.7, 0.012]]), 0, 'too far apart');
+  assert.equal(heard([0, 1, 2, 3, 4].map((i) => [0.6 + i * 0.3, 0.6, 0.012])), 0, 'applause');
+  assert.equal(heard([0, 1, 2, 3].map((i) => [0.6 + i * 0.5, 0.6, 0.012])), 0, 'slow applause');
+  assert.equal(heard([0, 1, 2, 3, 4, 5, 6, 7, 8, 9].map((i) => [0.6 + i * 0.15, 0.3, 0.004])), 0, 'typing');
+  assert.equal(heard([[1, 0.7, 0.02, 150], [1.4, 0.7, 0.02, 150]]), 0, 'knocking on a table');
+  assert.equal(heard([[1, 0.6, 0.2, 300], [1.6, 0.6, 0.2, 300]]), 0, 'two spoken words');
 });
 
 test('news feed', () => {

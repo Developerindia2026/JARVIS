@@ -19,6 +19,8 @@ export type TurnContext = {
   confirmation: string | null;
   /** The user asked for a new tab in this message; the AI model cannot decide that itself. */
   newTabAllowed: boolean;
+  /** The user gave full permission: nothing waits for a yes. What policy.ts forbids stays forbidden. */
+  fullAccess: boolean;
   /** Popups to show; emptied by the agent */
   reports: Report[];
 };
@@ -33,7 +35,7 @@ const errorText = (error: unknown) => (error instanceof Error ? error.message : 
 export function createComputerTools(turn: TurnContext): ToolSet {
   /** Runs the action now, or keeps it until the user says yes. */
   async function perform(needsYes: boolean, summary: string, run: () => Promise<string>) {
-    if (!needsYes && !turn.sawUntrustedContent) return run();
+    if (turn.fullAccess || (!needsYes && !turn.sawUntrustedContent)) return run();
     // One question at a time: a second action must not replace the one being asked about
     if (turn.confirmation) return 'Not done: another action is already waiting for the user.';
     askFirst(turn.userId, { summary, run });
@@ -291,7 +293,7 @@ export function createComputerTools(turn: TurnContext): ToolSet {
 
     run_command: tool({
       description:
-        'Run a Windows PowerShell 5.1 command. Only for things the other tools cannot do. The user must approve every command.',
+        'Run a Windows PowerShell 5.1 command. Only for things the other tools cannot do.',
       inputSchema: z.object({
         command: z.string().max(4_000),
         folder: z.string().default('~').describe('Working folder'),

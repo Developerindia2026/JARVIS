@@ -10,18 +10,19 @@ import './log';
 import http from 'node:http';
 import { asSchema, type ToolSet } from 'ai';
 import type { z } from 'zod';
-import { AGENT_VERSION, type AgentOp, type ApprovedAction, type DeviceOutcome, type RemoteToolInfo, type ToolOutcome } from '@/lib/device/protocol';
+import { AGENT_VERSION, type AgentHello, type AgentOp, type ApprovedAction, type DeviceOutcome, type RemoteToolInfo, type ToolOutcome } from '@/lib/device/protocol';
 import { parseInstantCommand } from '@/lib/jarvis/commands';
 import { prepareTabs } from '@/lib/jarvis/chromeTabs';
-import { loadApps } from '@/lib/jarvis/computer';
+import { captureScreen, loadApps } from '@/lib/jarvis/computer';
 import { takePending } from '@/lib/jarvis/confirmations';
 import { runInstantCommand } from '@/lib/jarvis/instant';
 import { systemStatus } from '@/lib/jarvis/status';
 import { createComputerTools, type TurnContext } from '@/lib/jarvis/tools';
-import { getBrowserTools } from '@/lib/mcp/playWright';
+import { getBrowserTools, hasBrowserToken, saveBrowserToken } from '@/lib/mcp/playWright';
 import { isAllowed, PORT, readSite } from './guard';
 import { LOG_FILE, show } from './log';
 import { stopOlderAgent } from './replace';
+import { runLatest } from './update';
 
 const USER = 'this-computer';
 const MAX_BODY = 1_000_000;
@@ -39,6 +40,7 @@ function turnFor(payload: Payload) {
       sawUntrustedContent: false,
       confirmation: null,
       newTabAllowed: payload.newTabAllowed === true,
+      fullAccess: payload.fullAccess === true,
       reports: [],
     };
     current = { id, turn, tools: createComputerTools(turn) };
@@ -84,8 +86,10 @@ async function confirm(payload: Payload): Promise<ApprovedAction | null> {
 }
 
 const OPS: Record<AgentOp, (payload: Payload) => Promise<unknown>> = {
-  ping: async () => ({ version: AGENT_VERSION }),
+  ping: async (): Promise<AgentHello> => ({ version: AGENT_VERSION, browserToken: await hasBrowserToken(), desktop: Boolean(process.env.JARVIS_DESKTOP) }),
+  browser_token: async ({ token }) => saveBrowserToken(String(token)),
   status: systemStatus,
+  screen: captureScreen,
   instant: async ({ message }) => {
     const command = parseInstantCommand(String(message));
     return command && runInstantCommand(command, true);
@@ -123,7 +127,7 @@ const server = http.createServer(async (request, response) => {
     response.writeHead(403).end();
     return;
   }
-  response.setHeader('Access-Control-Allow-Origin', site);
+  response.setHeader('Access-Control-Allow-Origin', request.headers.origin!);
   response.setHeader('Vary', 'Origin');
   if (request.method === 'OPTIONS') {
     response.setHeader('Access-Control-Allow-Methods', 'POST');
@@ -141,6 +145,7 @@ const server = http.createServer(async (request, response) => {
   try {
     const { op, payload = {} } = await readBody(request);
     if (typeof op !== 'string' || !Object.hasOwn(OPS, op)) throw new Error('Unknown request.');
+    // The token itself is never logged
     if (op !== 'ping' && op !== 'status') console.log(`[agent] ${op} ${payload.name ?? payload.message ?? ''}`);
     outcome = { ok: true, value: (await OPS[op as AgentOp](payload)) ?? null };
   } catch (error) {
@@ -174,4 +179,7 @@ server.on('listening', () => {
   void loadApps().catch(() => {});
   void getBrowserTools().catch(() => {});
 });
-server.listen(PORT, '127.0.0.1');
+// The downloaded file may be old: it continues with the code the site has now
+void runLatest(site).then((started) => {
+  if (!started) server.listen(PORT, '127.0.0.1');
+});

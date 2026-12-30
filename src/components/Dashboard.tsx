@@ -16,6 +16,8 @@ import {
 } from 'react';
 import { display } from '@/lib/fonts';
 import axios from 'axios';
+import { CameraButton, CameraPreview } from './CameraView';
+import InstallApp from './InstallApp';
 import JarvisVoice, { type VoiceHandle } from './wakeJarvis';
 import Scheduler from './Scheduler';
 import ExtensionPrompt from './ExtensionPrompt';
@@ -29,6 +31,8 @@ import type { ScheduleItem } from '@/lib/schedule/time';
 import FileUpload from './fileUpload';
 import { getGreeting } from '@/lib/greeting';
 import { isAgentEnabled } from '@/lib/device/client';
+import { checkIn } from '@/lib/checkin';
+import { camera } from '@/lib/vision/camera';
 import { askJarvis, type HistoryItem } from '@/lib/jarvisClient';
 // ============================================================
 // 2. STATIC DATA
@@ -471,6 +475,23 @@ export default function Dashboard() {
     [sendMessage]
   );
 
+  // Inside the Windows app there is nothing to install
+  const [desktopApp, setDesktopApp] = useState(false);
+
+  // Jarvis sees while it listens
+  const onVoiceActive = useCallback((active: boolean) => {
+    if (active) void camera.begin();
+    else camera.end();
+  }, []);
+  useEffect(() => () => camera.end(), []);
+
+  // Jarvis speaks first when the user stays quiet. It becomes part of the chat, so an answer makes sense.
+  const onQuiet = useCallback((count: number, signal: AbortSignal) => checkIn(count, historyRef.current, signal), []);
+  const onCheckin = useCallback((text: string) => {
+    setMessages((previous) => [...previous, { id: crypto.randomUUID(), role: 'assistant', text }]);
+    historyRef.current = [...historyRef.current, { role: 'assistant' as const, text }].slice(-12);
+  }, []);
+
   // Reminders and scheduled tasks (see Scheduler)
   const voiceRef = useRef<VoiceHandle>(null);
   const announce = useCallback((text: string) => voiceRef.current?.announce(text) ?? false, []);
@@ -575,7 +596,9 @@ export default function Dashboard() {
           <button type="button" onClick={startNewChat} aria-label="New chat" title="New chat" className="hud-icon-button">
             <Plus size={18} />
           </button>
-          <ExtensionPrompt />
+          {!desktopApp && <InstallApp className="hud-icon-button" />}
+          <CameraButton />
+          <ExtensionPrompt onDesktopApp={setDesktopApp} />
           <Scheduler onItemsChange={setSchedules} onAnnounce={announce} onCommand={queueCommand} />
 
           <details className="group relative">
@@ -608,6 +631,7 @@ export default function Dashboard() {
         </aside>
 
         <main className="relative flex min-w-0 flex-1 flex-col">
+          <CameraPreview />
           {/* The reactor stays behind the conversation */}
           {!isEmpty && (
             <div className="pointer-events-none absolute inset-0 flex items-center justify-center overflow-hidden opacity-15">
@@ -728,6 +752,9 @@ export default function Dashboard() {
                 taskStatus={status}
                 lastReply={lastReply}
                 onPhaseChange={setPhase}
+                onActiveChange={onVoiceActive}
+                onQuiet={onQuiet}
+                onCheckin={onCheckin}
                 onSendMessage={sendVoiceMessage}
               />
             </div>

@@ -1,7 +1,8 @@
 /**
  * The file a user double-clicks to start the PC agent: a Windows script with the agent inside.
- * It downloads nothing itself, because a protected site (such as a Vercel preview) would answer
- * with a login page; only the signed-in browser can load the agent.
+ * The agent is inside, because a protected site (such as a Vercel preview) answers downloads with
+ * a login page. Where the site allows it, the agent updates itself at the start (src/agent/update.ts),
+ * so the same file can be used again and again.
  */
 
 /** First line of public/jarvis-agent.cjs (scripts/build-agent.mjs), so another page is never taken for it. */

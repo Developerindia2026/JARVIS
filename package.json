@@ -3,8 +3,10 @@
   "version": "0.1.0",
   "private": true,
   "scripts": {
+    "desktop": "npm run build:agent && npm --prefix desktop-agent start",
+    "build:desktop": "npm run build:agent && npm --prefix desktop-agent run dist",
     "build:agent": "node scripts/build-agent.mjs",
-    "predev": "node scripts/download-tts-model.mjs",
+    "predev": "node scripts/download-tts-model.mjs && npm run build:agent",
     "dev": "next dev -H 127.0.0.1",
     "prebuild": "node scripts/download-tts-model.mjs && npm run build:agent",
     "build": "next build && node scripts/check-trace.mjs",

@@ -46,3 +46,7 @@ next-env.d.ts
 
 # Jarvis PC Agent (built by scripts/build-agent.mjs)
 /public/jarvis-agent.cjs
+
+# Windows app (built by npm run build:desktop)
+/desktop-agent/node_modules/
+/desktop-agent/dist/

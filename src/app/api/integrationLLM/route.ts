@@ -1,20 +1,21 @@
-import type { ModelMessage } from 'ai';
 import type { ApprovedAction, DeviceCall } from '@/lib/device/protocol';
 import { createDevice, readDeviceInfo, runRemoteCommand, type Device } from '@/lib/device/server';
 import { runAgent, type AgentEvent } from '@/lib/jarvis/agent';
 import { parseConfirmation, parseInstantCommand } from '@/lib/jarvis/commands';
-import { loadApps } from '@/lib/jarvis/computer';
+import { captureScreen, loadApps } from '@/lib/jarvis/computer';
 import { takePending } from '@/lib/jarvis/confirmations';
+import { readHistory, readImage } from '@/lib/jarvis/input';
 import { runInstantCommand } from '@/lib/jarvis/instant';
 import { isComputerAccessAllowed, isSameOrigin } from '@/lib/jarvis/policy';
 import type { TurnContext } from '@/lib/jarvis/tools';
 import { wantsNewTab } from '@/lib/mcp/tabs';
 import { getSession } from '@/lib/session';
 import { retrieveContext } from '@/lib/vector/retrieve';
+import type { LookProblem, Vision } from '@/lib/vision/look';
 
 /**
  * POST /api/integrationLLM
- * Body:   { message, history?: { role, text }[], documentId?, voice?, device? }
+ * Body:   { message, history?: { role, text }[], documentId?, voice?, vision?, device? }
  * Answer: one JSON object per line, sent as soon as it is known:
  *   {"type":"status","text":"..."}   what Jarvis is doing
  *   {"type":"text","text":"..."}     next piece of the reply
@@ -29,22 +30,29 @@ export const maxDuration = 120;
 
 const MAX_MESSAGE_CHARS = 20_000;
 
+/** Said without the AI model, which would otherwise guess what it cannot see. */
+const LOOK_PROBLEMS: Record<LookProblem, string> = {
+  'camera-blocked':
+    'Mujhe camera ki permission nahi mili, Sir. Address bar ke left wale icon par click karke Camera ko Allow kijiye, phir dobara puchiye.',
+  'camera-missing':
+    'Camera nahi mil raha, Sir. Dekhiye ki wo connected hai aur koi doosri app use nahi kar rahi, phir dobara puchiye.',
+  'screen-unavailable':
+    'Main aapki screen nahi dekh pa raha, Sir. Upar puzzle button se PC Agent connect kijiye, ya sawaal likh kar bhejiye aur share karne ke liye screen chuniye.',
+};
+
+/** The picture from the camera or screen of the user (lib/vision). */
+function readVision(value: unknown): Vision {
+  const { look, image, problem } = (value ?? {}) as Vision;
+  return {
+    look: look === 'camera' || look === 'screen' ? look : undefined,
+    image: readImage(image),
+    problem: problem === 'camera-blocked' || problem === 'camera-missing' || problem === 'screen-unavailable' ? problem : undefined,
+  };
+}
+
 /** Does the message ask about uploaded material (and not about files on the computer)? */
 function asksAboutUploads(message: string): boolean {
   return /\b(?:uploaded|attachment|attached|my notes|(?:the|this|my|is|iss) (?:pdf|document)|(?:pdf|document) (?:me|mein|ke|ka|ki))\b|अपलोड|दस्तावेज़|पीडीएफ/i.test(message);
-}
-
-function readHistory(value: unknown): ModelMessage[] {
-  if (!Array.isArray(value)) return [];
-  const messages: ModelMessage[] = [];
-  for (const item of value.slice(-12)) {
-    if (typeof item?.text !== 'string' || !item.text.trim()) continue;
-    const content = item.text.slice(0, 3_000);
-    if (item.role === 'user') messages.push({ role: 'user', content });
-    // Some providers reject a conversation that starts with the assistant
-    else if (item.role === 'assistant' && messages.length) messages.push({ role: 'assistant', content });
-  }
-  return messages;
 }
 
 function describeError(error: unknown): string {
@@ -74,6 +82,7 @@ export async function POST(request: Request) {
   const documentId = typeof body.documentId === 'string' ? body.documentId : undefined;
   const history = readHistory(body.history);
   const voice = body.voice === true;
+  const vision = documentId ? {} : readVision(body.vision);
   const computerAllowed = isComputerAccessAllowed(request, session.email);
 
   const stopped = new AbortController();
@@ -85,6 +94,7 @@ export async function POST(request: Request) {
       sawUntrustedContent: false,
       confirmation: null,
       newTabAllowed: wantsNewTab(message),
+      fullAccess: readDeviceInfo(body.device).fullAccess,
       reports: [],
     };
     let prompt = message;
@@ -132,7 +142,23 @@ export async function POST(request: Request) {
       }
     }
 
-    if (!approvedResult && !documentId) {
+    if (vision.look === 'screen' && !vision.image && computerAllowed) {
+      yield { type: 'status', text: 'Screen dekh raha hoon' };
+      vision.image = await captureScreen().catch((error) => {
+        console.error('[jarvis] Screen capture failed:', error);
+        vision.problem = 'screen-unavailable';
+        return undefined;
+      });
+    } else if (vision.image) {
+      yield { type: 'status', text: 'Dekh raha hoon' };
+    }
+
+    if (!approvedResult && vision.look && !vision.image) {
+      yield { type: 'text', text: LOOK_PROBLEMS[vision.problem ?? (vision.look === 'screen' ? 'screen-unavailable' : 'camera-missing')] };
+      return;
+    }
+
+    if (!approvedResult && !documentId && !vision.look) {
       const command = parseInstantCommand(message);
       const reply =
         command &&
@@ -150,7 +176,7 @@ export async function POST(request: Request) {
     }
 
     let documentContext = '';
-    if (!approvedResult && (documentId || asksAboutUploads(message))) {
+    if (!approvedResult && (documentId || (!vision.look && asksAboutUploads(message)))) {
       yield { type: 'status', text: 'Document padh raha hoon' };
       try {
         documentContext = await retrieveContext(message, session!.id, documentId);
@@ -161,7 +187,7 @@ export async function POST(request: Request) {
     }
 
     try {
-      yield* runAgent({ message: prompt, history, documentContext, computerAllowed, device, voice, turn, signal });
+      yield* runAgent({ message: prompt, history, documentContext, vision, computerAllowed, device, voice, turn, signal });
     } catch (error) {
       if (!approvedResult) throw error;
       // The action did run, so its result must not get lost

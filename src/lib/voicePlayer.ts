@@ -24,6 +24,23 @@ export class VoicePlayer {
     void this.context.resume();
   }
 
+  /** Two short notes: Jarvis woke up and is listening. Silent while the browser blocks sound. */
+  chime(): void {
+    const context = this.context;
+    if (context?.state !== 'running') return;
+    [660, 990].forEach((frequency, index) => {
+      const at = context.currentTime + index * 0.09;
+      const tone = context.createOscillator();
+      const volume = context.createGain();
+      tone.frequency.value = frequency;
+      volume.gain.setValueAtTime(0.12, at);
+      volume.gain.exponentialRampToValueAtTime(0.001, at + 0.12);
+      tone.connect(volume).connect(context.destination);
+      tone.start(at);
+      tone.stop(at + 0.13);
+    });
+  }
+
   /** onEnd is always called exactly once, also after cancel() or an error. */
   say(text: string, callbacks: Callbacks): void {
     this.queue.push({ text, ...callbacks });
@@ -111,7 +128,7 @@ export class VoicePlayer {
       const utterance = new SpeechSynthesisUtterance(text);
       if (voice) utterance.voice = voice;
       utterance.lang = voice?.lang ?? 'hi-IN';
-      utterance.pitch = 0.9;
+      utterance.rate = 1.15;
       utterance.onend = () => resolve();
       utterance.onerror = () => resolve();
       this.stopCurrent = () => {

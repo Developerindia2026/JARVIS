@@ -1,12 +1,31 @@
 /** Browser side of device calls: opens tabs, and passes the rest to the PC agent on this computer. */
 import { agentLauncher } from './setup';
-import { AGENT_URL, AGENT_VERSION, type AgentOp, type DeviceCall, type DeviceInfo, type DeviceOutcome, type ToolOutcome } from './protocol';
+import { AGENT_URL, AGENT_VERSION, MIN_AGENT_VERSION, type AgentHello, type AgentOp, type DeviceCall, type DeviceInfo, type DeviceOutcome, type ToolOutcome } from './protocol';
 
 const ENABLED_KEY = 'jarvis-pc-agent';
 
 let connected = false;
 let pending = false;
-let outdated = false;
+let hello: AgentHello | null = null;
+
+const ASK_FIRST_KEY = 'jarvis-ask-first';
+
+/** Full access: Jarvis does not ask before each risky action. The user can turn it off in the popup. */
+export function isFullAccess(): boolean {
+  try {
+    return localStorage.getItem(ASK_FIRST_KEY) !== '1';
+  } catch {
+    // The choice cannot be read, so ask
+    return false;
+  }
+}
+
+export function setFullAccess(on: boolean): void {
+  try {
+    if (on) localStorage.removeItem(ASK_FIRST_KEY);
+    else localStorage.setItem(ASK_FIRST_KEY, '1');
+  } catch {}
+}
 
 /** Chrome asks for permission on the first contact, so only contact the agent after the user chose it. */
 export function isAgentEnabled(): boolean {
@@ -16,6 +35,16 @@ export function isAgentEnabled(): boolean {
     return connected;
   }
 }
+
+/** From now on the page looks for the agent by itself. */
+export function enableAgent(): void {
+  try {
+    localStorage.setItem(ENABLED_KEY, '1');
+  } catch {}
+}
+
+/** This computer has the Windows app, which brings the agent along. */
+export const hasDesktopApp = () => hello?.desktop === true;
 
 async function askAgent(op: AgentOp, payload: object = {}, signal?: AbortSignal): Promise<DeviceOutcome> {
   const init: RequestInit = {
@@ -38,10 +67,17 @@ async function askAgent(op: AgentOp, payload: object = {}, signal?: AbortSignal)
 
 async function ping(timeoutMs: number): Promise<boolean> {
   const outcome = await askAgent('ping', {}, AbortSignal.timeout(timeoutMs)).catch(() => null);
-  outdated = Boolean(outcome?.ok && (outcome.value as { version?: number }).version !== AGENT_VERSION);
-  connected = Boolean(outcome?.ok) && !outdated;
+  hello = outcome?.ok ? (outcome.value as AgentHello) : null;
+  connected = hello !== null && hello.version >= MIN_AGENT_VERSION;
   return connected;
 }
+
+/** Something answers at the address of the agent, but this page may not read it: an agent of another site. */
+const isOtherSite = () =>
+  fetch(AGENT_URL, { mode: 'no-cors', signal: AbortSignal.timeout(2_000) }).then(
+    () => true,
+    () => false
+  );
 
 /** Saves the file that starts the PC agent for this site. */
 export async function downloadAgent(): Promise<void> {
@@ -55,16 +91,36 @@ export async function downloadAgent(): Promise<void> {
   setTimeout(() => URL.revokeObjectURL(link.href), 60_000);
 }
 
-/** An agent answers, but it was downloaded before the last update of the site. */
-export const isAgentOutdated = () => outdated;
+/** An agent answers, but it is too old for this site. */
+export const isAgentOutdated = () => hello !== null && hello.version < MIN_AGENT_VERSION;
 
-/** Called by a button. Waits long enough for the user to answer Chrome's question. */
-export async function connectAgent(): Promise<boolean> {
-  if (!(await ping(60_000))) return false;
-  try {
-    localStorage.setItem(ENABLED_KEY, '1');
-  } catch {}
-  return true;
+/** The agent works, but was downloaded before agents could update themselves. */
+export const isAgentOld = () => connected && hello!.version < AGENT_VERSION;
+
+/** Chrome connects without the "Allow" page of the extension. */
+export const hasAgentBrowserToken = () => hello?.browserToken === true;
+
+export async function sendBrowserToken(token: string): Promise<void> {
+  const outcome = await askAgent('browser_token', { token }, AbortSignal.timeout(20_000));
+  if (!outcome.ok) throw new Error(outcome.error);
+}
+
+export type ConnectResult = 'connected' | 'missing' | 'other-site' | 'outdated';
+
+/** The agent needs a few seconds to start, and longer when it updates itself. */
+const START_WAIT_MS = 20_000;
+
+/** Called by a button. Waits for an agent that is just starting, and for the user to answer Chrome's question. */
+export async function connectAgent(): Promise<ConnectResult> {
+  const deadline = Date.now() + START_WAIT_MS;
+  for (;;) {
+    if (await ping(60_000)) break;
+    if (isAgentOutdated()) return 'outdated';
+    if (Date.now() >= deadline) return (await isOtherSite()) ? 'other-site' : 'missing';
+    await new Promise((resolve) => setTimeout(resolve, 700));
+  }
+  enableAgent();
+  return 'connected';
 }
 
 /** True when the agent was connected before and answers now. */
@@ -73,10 +129,17 @@ export async function isAgentConnected(): Promise<boolean> {
 }
 
 export async function deviceInfo(): Promise<DeviceInfo> {
-  const info = { agent: await isAgentConnected(), pending };
+  const info = { agent: await isAgentConnected(), pending, fullAccess: isFullAccess() };
   // Any message answers or drops the waiting action
   pending = false;
   return info;
+}
+
+/** What is on the screen (JPEG, base64), or null without an agent that can see it. */
+export async function agentScreen(): Promise<string | null> {
+  if (!(await isAgentConnected())) return null;
+  const outcome = await askAgent('screen', {}, AbortSignal.timeout(20_000)).catch(() => null);
+  return outcome?.ok && typeof outcome.value === 'string' ? outcome.value : null;
 }
 
 export async function agentStatus<Status>(): Promise<Status | null> {

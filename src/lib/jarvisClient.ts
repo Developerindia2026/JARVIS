@@ -2,6 +2,7 @@
 import { deviceInfo, runDeviceCall } from './device/client';
 import type { DeviceCall } from './device/protocol';
 import type { Report } from './report';
+import { lookFor } from './vision/look';
 
 export type HistoryItem = { role: 'user' | 'assistant'; text: string };
 
@@ -19,10 +20,13 @@ type AskOptions = {
 };
 
 export async function askJarvis({ signal, onText, onStatus, onReport, onBlocked, ...body }: AskOptions): Promise<string> {
+  // Uploaded documents are answered from their text
+  const vision = body.documentId ? {} : await lookFor(body.message);
+  signal.throwIfAborted();
   const response = await fetch('/api/integrationLLM', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ ...body, device: await deviceInfo() }),
+    body: JSON.stringify({ ...body, vision, device: await deviceInfo() }),
     signal,
   });
 

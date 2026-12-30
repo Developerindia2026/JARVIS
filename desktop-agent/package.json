@@ -1,12 +1,37 @@
 {
-  "name": "jarvis-desktop-agent",
+  "name": "jarvis-desktop",
+  "productName": "Jarvis",
   "version": "1.0.0",
-  "description": "Jarvis Windows Desktop Agent",
+  "private": true,
+  "description": "Jarvis for Windows",
+  "author": "Tiwaa Labs",
   "main": "src/main.cjs",
+  "jarvisSite": "https://jarvis-autonomation.vercel.app",
   "scripts": {
-    "start": "electron ."
+    "start": "electron .",
+    "dist": "electron-builder --win nsis --publish never"
+  },
+  "dependencies": {
+    "@playwright/mcp": "0.0.88"
   },
   "devDependencies": {
-    "electron": "latest"
+    "electron": "45.7.0",
+    "electron-builder": "26.18.0"
+  },
+  "build": {
+    "appId": "io.tiwaa.jarvis",
+    "asar": false,
+    "directories": { "output": "dist" },
+    "files": ["src/**/*", "build/icon.png", "package.json"],
+    "extraResources": [{ "from": "../public/jarvis-agent.cjs", "to": "jarvis-agent.cjs" }],
+    "win": { "target": "nsis", "icon": "build/icon.png" },
+    "nsis": {
+      "artifactName": "Jarvis-Setup.exe",
+      "oneClick": true,
+      "perMachine": false,
+      "createDesktopShortcut": "always",
+      "createStartMenuShortcut": true,
+      "runAfterFinish": true
+    }
   }
 }

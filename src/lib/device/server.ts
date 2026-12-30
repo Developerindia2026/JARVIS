@@ -6,6 +6,7 @@ import ConnectDB from '@/lib/database';
 import type { InstantCommand } from '@/lib/jarvis/commands';
 import { findYouTubeVideo, webUrl } from '@/lib/jarvis/computer';
 import { webTarget } from '@/lib/jarvis/instant';
+import { isFullAccess } from '@/lib/jarvis/policy';
 import { createComputerTools, type TurnContext } from '@/lib/jarvis/tools';
 import DeviceResult from '@/models/deviceResult';
 import type { DeviceCall, DeviceInfo, DeviceOp, DeviceOutcome, RemoteToolInfo, ToolOutcome } from './protocol';
@@ -20,7 +21,7 @@ export type Device = DeviceInfo & {
 export function readDeviceInfo(value: unknown): DeviceInfo {
   const info = value as Partial<DeviceInfo> | null | undefined;
   const agent = info?.agent === true && process.env.JARVIS_COMPUTER_ACCESS !== 'off';
-  return { agent, pending: agent && info?.pending === true };
+  return { agent, pending: agent && info?.pending === true, fullAccess: info?.fullAccess === true && isFullAccess() };
 }
 
 export function createDevice(
@@ -107,6 +108,7 @@ function runner(device: Device, turn: TurnContext, turnId: string) {
         input,
         untrusted: turn.sawUntrustedContent,
         newTabAllowed: turn.newTabAllowed,
+        fullAccess: turn.fullAccess,
       });
       if (outcome.untrusted) turn.sawUntrustedContent = true;
       if (outcome.confirmation) turn.confirmation = outcome.confirmation;

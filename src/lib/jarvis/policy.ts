@@ -28,6 +28,11 @@ export function isComputerAccessAllowed(request: Request, email: string | undefi
   return !forwarded || forwarded.split(',').every((ip) => LOOPBACK.test(ip.trim()));
 }
 
+/** Full access is the default; JARVIS_ASK_FIRST=on brings back the question before risky actions. */
+export function isFullAccess(): boolean {
+  return process.env.JARVIS_ASK_FIRST?.trim().toLowerCase() !== 'on';
+}
+
 /** Blocks other sites (and other localhost ports) from sending commands. */
 export function isSameOrigin(request: Request): boolean {
   const origin = request.headers.get('origin');
@@ -80,7 +85,7 @@ export function isInside(parent: string, child: string): boolean {
 }
 
 const SECRET_NAME =
-  /^(?:\.env.*|.*\.(?:pem|key|pfx|p12|kdbx|ppk)|id_(?:rsa|dsa|ecdsa|ed25519).*|\.git-credentials|\.netrc|\.credentials\.json|credentials|login data.*|cookies.*|web data.*|local state|key4\.db|logins\.json|sam|ntuser\.dat.*)$/i;
+  /^(?:\.env.*|.*\.(?:pem|key|pfx|p12|kdbx|ppk)|id_(?:rsa|dsa|ecdsa|ed25519).*|\.git-credentials|\.netrc|\.credentials\.json|credentials|browser-token|login data.*|cookies.*|web data.*|local state|key4\.db|logins\.json|sam|ntuser\.dat.*)$/i;
 const SECRET_FOLDER =
   /[\\/](?:\.ssh|\.gnupg|\.aws|\.azure|\.kube|Microsoft[\\/](?:Credentials|Protect|Vault)|Google[\\/]Chrome[\\/]User Data|Microsoft[\\/]Edge[\\/]User Data|Mozilla[\\/]Firefox[\\/]Profiles)(?=[\\/]|$)/i;
 

@@ -8,10 +8,19 @@
 export const AGENT_PORT = 47615;
 export const AGENT_URL = `http://127.0.0.1:${AGENT_PORT}/`;
 
-/** Increase it when src/agent or the code it uses changes: the page then asks for a new download. */
-export const AGENT_VERSION = 2;
+/** Increase it when src/agent or the code it uses changes. A running agent gets the new code at its next start. */
+export const AGENT_VERSION = 3;
 
-export type AgentOp = 'ping' | 'status' | 'instant' | 'browser_tools' | 'tool' | 'confirm';
+/**
+ * The oldest agent this site still works with. Increase it only when the page or the server
+ * cannot work with older agents: users of version 2 (no self-update) must then download again.
+ */
+export const MIN_AGENT_VERSION = 2;
+
+/** Answer to `ping`. Version 2 sends only the version. */
+export type AgentHello = { version: number; browserToken?: boolean; /** It belongs to the Windows app (desktop-agent) */ desktop?: boolean };
+
+export type AgentOp = 'ping' | 'status' | 'browser_token' | 'screen' | 'instant' | 'browser_tools' | 'tool' | 'confirm';
 export type DeviceOp = AgentOp | 'open';
 
 export type DeviceCall = { type: 'call'; id: string; op: DeviceOp; payload: Record<string, unknown> };
@@ -23,6 +32,8 @@ export type DeviceInfo = {
   agent: boolean;
   /** The PC agent is waiting for the user's yes or no */
   pending: boolean;
+  /** The user allowed everything at once, so the agent does not ask before each action */
+  fullAccess: boolean;
 };
 
 export type ToolOutcome = { result: unknown; untrusted: boolean; confirmation: string | null };

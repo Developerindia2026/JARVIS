@@ -12,10 +12,10 @@ const SITE = 'https://jarvis.example.com';
 const PORT = 47616;
 
 /** Plain http, because fetch does not allow setting Host and Origin. */
-function ask(body, headers = {}, method = 'POST') {
+function ask(body, headers = {}, method = 'POST', port = PORT) {
   return new Promise((resolve, reject) => {
     const request = http.request(
-      { host: '127.0.0.1', port: PORT, method, headers: { origin: SITE, 'content-type': 'application/json', ...headers } },
+      { host: '127.0.0.1', port, method, headers: { origin: SITE, 'content-type': 'application/json', ...headers } },
       (response) => {
         let text = '';
         response.on('data', (chunk) => (text += chunk));
@@ -34,6 +34,54 @@ test('the launcher only accepts a plain site address and the real agent', () => 
     assert.throws(() => agentLauncher(bad, agentCode), /address/, bad);
   }
   assert.throws(() => agentLauncher(SITE, '<!DOCTYPE html><title>Login</title>'), /did not return/);
+});
+
+test('an old file updates itself from its own site, and works each time it is opened', async (t) => {
+  const port = 47618;
+  let served = agentCode;
+  const web = http.createServer((request, response) => response.end(served)).listen(0, '127.0.0.1');
+  await new Promise((resolve) => web.once('listening', resolve));
+  const site = `http://127.0.0.1:${web.address().port}`;
+  const home = await fs.mkdtemp(path.join(os.tmpdir(), 'jarvis-update-test-'));
+  t.after(async () => {
+    web.close();
+    await fs.rm(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  });
+  const oldCode = `${agentCode}\n// old\n`;
+  await fs.writeFile(path.join(home, 'agent.cmd'), agentLauncher(site, oldCode));
+  const installed = path.join(home, '.jarvis', 'agent', 'jarvis-agent.cjs');
+
+  const open = async (origin) => {
+    const agent = spawn('cmd.exe', ['/d', '/c', '.\\agent.cmd'], {
+      cwd: home,
+      env: { ...process.env, USERPROFILE: home, HOME: home, JARVIS_AGENT_PORT: String(port) },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    const closed = new Promise((resolve) => agent.once('close', resolve));
+    try {
+      await new Promise((resolve, reject) => {
+        let log = '';
+        agent.stdout.on('data', (chunk) => (log += chunk).includes('is running for') && resolve());
+        agent.once('exit', () => reject(new Error(`The agent stopped: ${log}`)));
+      });
+      const { status } = await ask({ op: 'ping' }, { origin, host: `127.0.0.1:${port}` }, 'POST', port);
+      return { status, code: await fs.readFile(installed, 'utf8') };
+    } finally {
+      spawn('taskkill', ['/pid', String(agent.pid), '/t', '/f'], { stdio: 'ignore' });
+      await closed;
+    }
+  };
+  // Twice with the same file; localhost and 127.0.0.1 are the same site
+  for (const origin of [site, site.replace('127.0.0.1', 'localhost')]) {
+    const { status, code } = await open(origin);
+    assert.equal(status, 200);
+    assert.ok(code === agentCode, 'the current agent is installed');
+  }
+  // A login page is never taken for an agent; the file still works by itself
+  served = '<!DOCTYPE html><title>Login</title>';
+  const offline = await open(site);
+  assert.equal(offline.status, 200);
+  assert.ok(offline.code === oldCode);
 });
 
 test('PC agent', async (t) => {
@@ -104,6 +152,21 @@ test('PC agent', async (t) => {
     assert.equal((await ask({ op: 'confirm', payload: { decision: 'yes' } })).json.value, null);
   });
 
+  await t.test('with full access nothing waits, but forbidden paths stay forbidden', async () => {
+    const file = path.join(home, '.jarvis', 'workspace', 'full.txt');
+    const access = { fullAccess: true, untrusted: true };
+    const done = await tool('f', 'run_command', { command: `Set-Content -LiteralPath '${file}' -Value ok`, folder: '~' }, access);
+    assert.equal(done.value.confirmation, null);
+    await fs.access(file);
+    assert.match((await tool('f', 'read_file', { path: '.env' }, access)).value.result.error, /passwords or keys/);
+    assert.match((await tool('f', 'delete_path', { path: '~' }, access)).value.result.error, /must not be deleted/);
+  });
+
+  await t.test('ping reports a missing browser token, and a wrong one is refused', async () => {
+    assert.deepEqual((await ask({ op: 'ping' })).json.value, { version: 3, browserToken: false, desktop: false });
+    assert.equal((await ask({ op: 'browser_token', payload: { token: 'hello' } })).json.ok, false);
+  });
+
   await t.test('websites are not opened with a command', async () => {
     const answer = await tool('w', 'run_command', { command: 'Start-Process "https://www.youtube.com"', folder: '~' });
     assert.match(answer.value.result.error, /open_website/);
@@ -120,5 +183,8 @@ test('PC agent', async (t) => {
     assert.match((await ask({ op: 'instant', payload: { message: 'kitne baje hai' } })).json.value, /Abhi/);
     assert.equal((await ask({ op: 'instant', payload: { message: 'youtube mat kholo' } })).json.value, null);
     assert.equal((await ask({ op: 'status' })).json.value.available, true);
+    // A JPEG; the picture itself is not kept
+    assert.match((await ask({ op: 'screen' })).json.value, /^\/9j\//);
+    assert.ok(!(await fs.readdir(os.tmpdir())).some((name) => name.startsWith('jarvis-screen-')));
   });
 });

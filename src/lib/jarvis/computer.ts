@@ -6,7 +6,8 @@ import path from 'node:path';
 import type { MediaAction } from './commands';
 import { isSecretPath } from './policy';
 
-const SECRET_ENV = /KEY|TOKEN|SECRET|PASSWORD|MONGODB|WEBSEARCH|THIRD_ACCOUNT/i;
+// ELECTRON_RUN_AS_NODE is set in the Windows app; with it other Electron programs would not open
+const SECRET_ENV = /KEY|TOKEN|SECRET|PASSWORD|MONGODB|WEBSEARCH|THIRD_ACCOUNT|^ELECTRON_RUN_AS_NODE$/i;
 
 /** Programs started by Jarvis must not inherit the app's API keys. */
 export function childEnv(extra: Record<string, string> = {}): NodeJS.ProcessEnv {
@@ -75,6 +76,18 @@ export function runPowerShell(
       resolve({ exitCode, output: output.trim().slice(0, maxChars), timedOut });
     });
   });
+}
+
+/** Stops the Node.js program that listens on this port, if its command line matches. False: another program holds it. */
+export async function stopNodeOnPort(port: number, commandLine: string): Promise<boolean> {
+  if (process.platform !== 'win32') return false;
+  const { output } = await runPowerShell(
+    `$owner=(Get-NetTCPConnection -LocalPort $env:PORT_TO_FREE -State Listen | Select-Object -First 1).OwningProcess
+$process=Get-CimInstance Win32_Process -Filter "ProcessId=$owner"
+if($process.Name -in 'node.exe','Jarvis.exe' -and $process.CommandLine -match $env:COMMAND_LINE){Stop-Process -Id $owner -Force;'stopped'}`,
+    { vars: { PORT_TO_FREE: String(port), COMMAND_LINE: commandLine } }
+  );
+  return output.includes('stopped');
 }
 
 async function runOrThrow(script: string, options?: Parameters<typeof runPowerShell>[1]): Promise<string> {
@@ -194,6 +207,32 @@ $i.Save($env:JARVIS_FILE,[Drawing.Imaging.ImageFormat]::Png)`,
     { vars: { JARVIS_FILE: file } }
   );
   return file;
+}
+
+/** The screen with the mouse pointer, as a small JPEG in base64. The file is deleted at once. */
+export async function captureScreen(): Promise<string> {
+  const file = path.join(os.tmpdir(), `jarvis-screen-${process.pid}-${Date.now()}.jpg`);
+  try {
+    await runOrThrow(
+      `$ErrorActionPreference='Stop'
+Add-Type -AssemblyName System.Windows.Forms,System.Drawing
+Add-Type -Name Dpi -Namespace Jarvis -MemberDefinition '[DllImport("user32.dll")] public static extern bool SetProcessDPIAware();'
+[void][Jarvis.Dpi]::SetProcessDPIAware()
+$b=[Windows.Forms.Screen]::FromPoint([Windows.Forms.Cursor]::Position).Bounds
+$i=New-Object Drawing.Bitmap $b.Width,$b.Height
+$g=[Drawing.Graphics]::FromImage($i)
+$g.CopyFromScreen($b.Location,[Drawing.Point]::Empty,$b.Size)
+$scale=[Math]::Min(1,1600/$b.Width)
+$small=New-Object Drawing.Bitmap ([int]($b.Width*$scale)),([int]($b.Height*$scale))
+$d=[Drawing.Graphics]::FromImage($small);$d.InterpolationMode='HighQualityBicubic'
+$d.DrawImage($i,0,0,$small.Width,$small.Height)
+$small.Save($env:JARVIS_FILE,[Drawing.Imaging.ImageFormat]::Jpeg)`,
+      { vars: { JARVIS_FILE: file } }
+    );
+    return await fs.readFile(file, 'base64');
+  } finally {
+    await fs.rm(file, { force: true });
+  }
 }
 
 export type PowerAction = 'lock' | 'sleep' | 'shutdown' | 'restart';

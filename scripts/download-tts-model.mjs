@@ -45,7 +45,7 @@ async function main() {
   await pipeline(Readable.fromWeb(response.body), fs.createWriteStream(archive));
 
   // tar handles .bz2 on Windows 10+, macOS and Linux (needs bzip2 on Linux).
-  execFileSync("tar", ["-xjf", path.basename(archive)], { cwd: targetDir, stdio: "inherit" });
+  execFileSync("tar", ["-xjf", path.basename(archive)], { cwd: targetDir, stdio: ["ignore", "inherit", "inherit"], timeout: 120_000 });
   fs.rmSync(archive, { force: true });
 
   if (!fs.existsSync(modelFile)) throw new Error(`model file missing after extract: ${modelFile}`);
